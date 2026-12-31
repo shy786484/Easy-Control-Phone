@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { isIPv4 } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { Readable } from 'node:stream'
@@ -12,6 +13,14 @@ import * as http from '../lib/core/http.js'
 import * as sessionHub from '../lib/core/session-hub.js'
 import { createPhoneActions } from '../lib/phone/actions.js'
 import { createEventLog, createHistoryStore, eventsPathFor, historyOptionsFromSettings } from '../lib/phone/history.js'
+import * as adbAudit from '../lib/phone/adb-audit.js'
+
+// 每次测试使用独立 DSH_HOME，避免路由写入真实用户的历史文件。
+const isolatedHome = mkdtempSync(join(tmpdir(), 'easy-control-phone-wireless-'))
+process.env.DSH_HOME = isolatedHome
+delete process.env.DSH_PROFILE_DIR
+delete process.env.DSH_PROFILE
+process.on('exit', () => { try { rmSync(isolatedHome, { recursive: true, force: true }) } catch {} })
 
 const entry = new URL('../lib/index.js', import.meta.url)
 const source = readFileSync(entry, 'utf8').replace(/\r\n/g, '\n').replace(/^import .*\n/gm, '').replace(/^export /gm, '')
@@ -42,6 +51,7 @@ function fixture(iosProvider) {
   const schema = new Proxy(() => schema, { get: () => schema })
   const apply = runInNewContext(`${source.replaceAll('import.meta.url', 'entry')}\napply`, {
     ...http, ...sessionHub, entry, URL, readFileSync, existsSync, join, process, isIPv4, z: schema,
+    ...adbAudit,
     installSkillProvider: () => {},
     createPhoneActions,
     createHistoryStore,
@@ -63,7 +73,7 @@ function fixture(iosProvider) {
       method: body ? 'POST' : 'GET', socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'localhost' }
     })
     let status, result
-    await routes.get(`/dsh-adb-easycast/api${path}`)(request, {
+    await routes.get(`/easy-control-phone/api${path}`)(request, {
       writeHead(code) { status = code }, end(value) { result = JSON.parse(value) }
     })
     assert.equal(status, expectedStatus, JSON.stringify(result))

@@ -11,25 +11,25 @@ import {
 const platform = runtimePlatform()
 
 test('runtime candidates prefer the configured python, then the bundled copy', () => {
-  const previous = process.env.DSH_PHONE_MIRROR_IOS_PYTHON
+  const previous = process.env.EASY_CONTROL_PHONE_IOS_PYTHON
   try {
-    delete process.env.DSH_PHONE_MIRROR_IOS_PYTHON
+  delete process.env.EASY_CONTROL_PHONE_IOS_PYTHON
     const plain = runtimeCandidates()
     assert.equal(plain[0].source, 'bundled')
     assert.ok(plain[0].python.includes(join('tools', 'ios-runtime', platform)))
     assert.deepEqual(plain.slice(-2).map((entry) => entry.source), ['local-venv', 'user-venv'])
     const pythonParts = platform.startsWith('win32') ? ['Scripts', 'python.exe'] : ['bin', 'python']
     assert.ok(plain.at(-2).python.endsWith(join('.tmp', 'py', ...pythonParts)))
-    assert.ok(plain.at(-1).python.endsWith(join('phone-mirror-ios-venv', ...pythonParts)))
+  assert.ok(plain.at(-1).python.endsWith(join('easy-control-phone-ios-venv', ...pythonParts)))
 
     const configuredPath = resolve('/custom/python.exe')
-    process.env.DSH_PHONE_MIRROR_IOS_PYTHON = configuredPath
+  process.env.EASY_CONTROL_PHONE_IOS_PYTHON = configuredPath
     const configured = runtimeCandidates()
     assert.equal(configured[0].source, 'env')
     assert.equal(configured[0].python, configuredPath)
   } finally {
-    if (previous === undefined) delete process.env.DSH_PHONE_MIRROR_IOS_PYTHON
-    else process.env.DSH_PHONE_MIRROR_IOS_PYTHON = previous
+  if (previous === undefined) delete process.env.EASY_CONTROL_PHONE_IOS_PYTHON
+  else process.env.EASY_CONTROL_PHONE_IOS_PYTHON = previous
   }
 })
 
@@ -38,7 +38,7 @@ test('runtime cache lives under DSH_HOME and follows the manifest version', () =
   try {
     const home = resolve('dsh-home')
     process.env.DSH_HOME = home
-    assert.equal(runtimeCacheDir(3), join(home, 'phone-mirror-ios-runtime', '3'))
+  assert.equal(runtimeCacheDir(3), join(home, 'easy-control-phone-ios-runtime', '3'))
     const version = runtimeManifest()?.runtimeVersion
     if (version != null) {
       assert.ok(runtimeCandidates().some((entry) => entry.source === 'cache'))

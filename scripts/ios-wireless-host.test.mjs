@@ -21,13 +21,13 @@ test('sidecarEnv strips proxy variables and forces loopback NO_PROXY', () => {
     process.env.HTTP_PROXY = 'http://127.0.0.1:7890'
     process.env.https_proxy = 'http://127.0.0.1:7890'
     process.env.ALL_PROXY = 'socks5://127.0.0.1:7891'
-    const env = sidecarEnv({ PHONE_MIRROR_STDIN_QUIT: '1' })
+  const env = sidecarEnv({ EASY_CONTROL_PHONE_STDIN_QUIT: '1' })
     assert.equal(env.HTTP_PROXY, undefined)
     assert.equal(env.https_proxy, undefined)
     assert.equal(env.ALL_PROXY, undefined)
     assert.equal(env.NO_PROXY, '127.0.0.1,localhost,::1')
     assert.equal(env.no_proxy, '127.0.0.1,localhost,::1')
-    assert.equal(env.PHONE_MIRROR_STDIN_QUIT, '1')
+  assert.equal(env.EASY_CONTROL_PHONE_STDIN_QUIT, '1')
     assert.equal(env.PYTHONIOENCODING, 'utf-8')
   } finally {
     for (const [k, v] of Object.entries(prev)) {

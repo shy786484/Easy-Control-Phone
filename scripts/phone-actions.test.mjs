@@ -7,6 +7,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { createPhoneActions } from '../lib/phone/actions.js'
+import { createHistoryStore } from '../lib/phone/history.js'
+import { handleAdbCommand } from '../lib/phone/adb-audit.js'
 import { createScrcpyController } from '../lib/providers/android/control.js'
 import { createAndroidDeviceTools, countScrcpyTextChunks, encodeAdbInputText, parseAdbDevicesList, parseDisplays, parseForegroundApp, parseInputRotation, parseLocked, parseWakefulness, parseWindowRotation, parseWmSize, validatePng } from '../lib/providers/android/device-tools.js'
 import { firstUnmappableIosChar, iosPointToHid, iosScreen, iosSwipeSteps } from '../lib/providers/ios/device-tools.js'
@@ -77,10 +79,10 @@ function displayFixture({ builtIn = true, virtual = true } = {}) {
     lines.push('mCurrentOrientation=0')
   }
   if (virtual) {
-    lines.push('DisplayDeviceInfo{"carlink-phone-display": uniqueId="virtual:easycast,294", 1600 x 992, modeId 300, supportedModes [{id=300, width=1600, height=992}], rotation 0, type VIRTUAL, state ON, owner easycast.shy.top (uid 10389)}')
+    lines.push('DisplayDeviceInfo{"carlink-phone-display": uniqueId="virtual:easy-control-phone,294", 1600 x 992, modeId 300, supportedModes [{id=300, width=1600, height=992}], rotation 0, type VIRTUAL, state ON, owner easy-control-phone.shy.top (uid 10389)}')
   }
   lines.push('DisplayInfo{"内置屏幕", displayId 0, displayGroupId 0, real 1080 x 2400, rotation 0, state ON, type INTERNAL, uniqueId "local:123", density 440 (413 x 413) dpi}')
-  lines.push('DisplayInfo{"carlink-phone-display", displayId 294, displayGroupId 0, real 1600 x 992, rotation 0, state ON, type VIRTUAL, uniqueId "virtual:easycast,294"}')
+  lines.push('DisplayInfo{"carlink-phone-display", displayId 294, displayGroupId 0, real 1600 x 992, rotation 0, state ON, type VIRTUAL, uniqueId "virtual:easy-control-phone,294"}')
   return lines.join('\n')
 }
 
@@ -279,7 +281,7 @@ function makeFakeHub({ entries = [], activeId = null, connectBehavior = null, di
 }
 
 async function setup(options = {}) {
-  const temp = options.temp ?? await mkdtemp(join(tmpdir(), 'easycast-phone-test-'))
+  const temp = options.temp ?? await mkdtemp(join(tmpdir(), 'easy-control-phone-test-'))
   if (!options.temp) temps.push(temp)
   const androidDevices = options.androidDevices ?? [{ serial: 'A1', state: 'device', model: 'Pixel 9', platform: 'android', connection: 'usb' }]
   const iosDevices = options.iosDevices ?? []
@@ -305,7 +307,7 @@ async function setup(options = {}) {
     ...(options.settings ?? {})
   }
   const env = options.env ?? {}
-  const registry = createPhoneActions({ hub, android, ios, getSettings: () => settings, env, onEvent: options.onEvent ?? null })
+  const registry = createPhoneActions({ hub, android, ios, getSettings: () => settings, env, onEvent: options.onEvent ?? null, ...(options.history ? { history: options.history } : {}) })
   return { registry, hub, android, ios, adb, settings, env, temp, preparing }
 }
 
@@ -457,7 +459,7 @@ await test('list_devices：单个 provider 失败保持 ok:true + warnings；两
   assert.equal(envelope.data.devices.length, 1)
   assert.deepEqual(envelope.data.providers.android, { ok: false, error: 'adb 不可执行', preparing: true })
   assert.deepEqual(envelope.warnings.map((item) => item.code), ['ANDROID_UNAVAILABLE'])
-  assert.match(envelope.warnings[0].message, /ADB 正在准备/)
+  assert.match(envelope.warnings[0].message, /内置 ADB 正在初始化/)
 
   const both = await setup({
     androidStatus: { ok: false, error: 'adb version 失败', preparing: false, devices: [] },
@@ -646,7 +648,7 @@ await test('默认路由错误：多候选 DEVICE_AMBIGUOUS、同 serial 跨平�
     iosDevices: []
   })
   error = await expectErrorCode(preparing.registry, 'tap', { x: 1, y: 1 }, 'ADB_UNAVAILABLE')
-  assert.match(error.message, /ADB 正在准备/)
+  assert.match(error.message, /内置 ADB 正在初始化/)
 })
 
 // ---------------------------------------------------------------------------
@@ -750,7 +752,7 @@ await test('Android 命令失败映射：adb 非零 → COMMAND_FAILED（raw 截
   prepareLater.adb.calls.length = 0
   prepareLater.android.deviceTools = createAndroidDeviceTools({ getAdb: () => prepareLater.adb, getPreparing: () => true })
   error = await expectErrorCode(prepareLater.registry, 'tap', { x: 1, y: 2 }, 'ADB_UNAVAILABLE')
-  assert.match(error.message, /ADB 正在准备/)
+  assert.match(error.message, /内置 ADB 正在初始化/)
   assert.equal(prepareLater.adb.calls.length, 0)
 })
 
@@ -1186,7 +1188,7 @@ await test('Android record_screen：screenrecord→pull→校验→清理临时�
   const recordCall = ctx.adb.calls.find((call) => call.args[3]?.startsWith('screenrecord '))
   assert.ok(recordCall)
   assert.equal(recordCall.opts.timeout, 2 * 1000 + 15000)
-  const remoteMatch = /^screenrecord --time-limit 2 --bit-rate 4000000 (\/data\/local\/tmp\/easycast-[0-9a-f-]+\.mp4)$/.exec(recordCall.args[3])
+  const remoteMatch = /^screenrecord --time-limit 2 --bit-rate 4000000 (\/data\/local\/tmp\/easy-control-phone-[0-9a-f-]+\.mp4)$/.exec(recordCall.args[3])
   assert.ok(remoteMatch, recordCall.args[3])
   const remote = remoteMatch[1]
   assert.deepEqual(ctx.adb.calls.find((call) => call.args[2] === 'pull').args, ['-s', 'A1', 'pull', remote, await realpath(out)])
@@ -1248,7 +1250,7 @@ function isAdbSafeAsciiForTest(text) {
 }
 
 await test('路径白名单：托管目录、allowedPaths 存在目录、环境变量根；相对/越界/.. 逃逸/悬空/不存在/非法扩展名', async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'easycast-phone-paths-'))
+  const temp = await mkdtemp(join(tmpdir(), 'easy-control-phone-paths-'))
   temps.push(temp)
   const allowed = join(temp, 'allowed')
   const outside = join(temp, 'outside')
@@ -1261,7 +1263,7 @@ await test('路径白名单：托管目录、allowedPaths 存在目录、环境�
     entries: [androidEntry('A1')],
     activeId: 'android:A1',
     settings: { outputDir: '', allowedPaths: [allowed, missing] },
-    env: { EASYCAST_OUTPUT_DIR: envOut, EASYCAST_ALLOWED_PATHS: envAllowed }
+    env: { EASY_CONTROL_PHONE_OUTPUT_DIR: envOut, EASY_CONTROL_PHONE_ALLOWED_PATHS: envAllowed }
   })
   assert.equal(ctx.settings.outputDir, '')
   // 托管目录来自 env；默认截图写入 env outputDir/screenshots。
@@ -1311,10 +1313,15 @@ await test('路径白名单：托管目录、allowedPaths 存在目录、环境�
     error = await expectErrorCode(ctx.registry, 'screenshot', { outputPath: join(allowed, 'escape-dir', 'escape.png') }, 'PATH_NOT_ALLOWED')
     const outsideInput = join(outside, 'secret.txt')
     await writeFile(outsideInput, 'secret')
-    try { await symlink(outsideInput, join(allowed, 'escape-input.txt')); linked = true } catch {}
-    error = await expectErrorCode(ctx.registry, 'push_file', { localPath: join(allowed, 'escape-input.txt'), remotePath: '/sdcard/x' }, 'PATH_NOT_ALLOWED')
-    try { await symlink(outsideFile, linkFile); } catch {}
-    if (existsSync(linkFile)) {
+    // Windows 无管理员权限/开发者模式时 junction 可建但文件符号链接不可建，分别按创建结果决定是否断言。
+    let inputLinked = false
+    try { await symlink(outsideInput, join(allowed, 'escape-input.txt')); inputLinked = true } catch {}
+    if (inputLinked) {
+      error = await expectErrorCode(ctx.registry, 'push_file', { localPath: join(allowed, 'escape-input.txt'), remotePath: '/sdcard/x' }, 'PATH_NOT_ALLOWED')
+    }
+    let imageLinked = false
+    try { await symlink(outsideFile, linkFile); imageLinked = true } catch {}
+    if (imageLinked && existsSync(linkFile)) {
       error = await expectErrorCode(ctx.registry, 'screenshot', { outputPath: linkFile }, 'PATH_NOT_ALLOWED')
     }
   }
@@ -1852,6 +1859,50 @@ await test('自动打开事件：失败操作不广播 operation-start，不把�
   const history = registry.history.list()
   assert.equal(history.total, 1)
   assert.equal(history.records[0].ok, false)
+})
+
+await test('操作历史扩展：插件动作带来源/类别/脱敏摘要，内部 adb 命令归并到 commands', async () => {
+  const historyStore = createHistoryStore({ now: () => 123456 })
+  const base = makeFakeAdb()
+  const adb = {
+    ...base,
+    async run(args, opts = {}) {
+      const startedAt = Date.now()
+      const result = await base.run(args, opts)
+      if (opts.audit !== false) handleAdbCommand(historyStore, { args, ok: result.ok, startedAt, finishedAt: Date.now(), ...(result.ok ? {} : { errorCode: 'ADB_FAILED' }) })
+      return result
+    }
+  }
+  const { registry } = await setup({ entries: [androidEntry('A1')], activeId: 'android:A1', adb, history: historyStore })
+  const tapped = await registry.call('tap', { x: 10, y: 20 })
+  assert.equal(tapped.ok, true)
+  const tapRecord = historyStore.list().records[0]
+  assert.equal(tapRecord.action, 'tap')
+  assert.equal(tapRecord.source, 'plugin')
+  assert.equal(tapRecord.category, 'operation')
+  assert.equal(tapRecord.summary, '点击 (10, 20)')
+  assert.equal(tapRecord.ok, true)
+  assert.equal(tapRecord.device.deviceId, 'android:A1')
+  assert.ok(tapRecord.commands.includes('adb -s A1 shell input tap 10 20'), '内部 adb 命令应归并到高级操作记录')
+  assert.equal(tapRecord.commands.some((command) => command === 'adb version' || command === 'adb devices -l'), false, '内部探测不混入命令摘要')
+  assert.equal(historyStore.list().total, 1, '内部命令不单独重复记一条')
+  const listed = await registry.call('list-devices', {})
+  assert.equal(listed.ok, true)
+  const listRecord = historyStore.list().records[0]
+  assert.equal(listRecord.action, 'list-devices')
+  assert.equal(listRecord.source, 'plugin')
+  assert.equal(listRecord.category, 'readonly')
+  assert.equal(listRecord.summary, '列出设备（adb devices -l）')
+  assert.equal(historyStore.list().total, 2)
+  const failed = await registry.call('input-text', {})
+  assert.equal(failed.ok, false)
+  const failedRecord = historyStore.list().records[0]
+  assert.equal(failedRecord.action, 'input-text')
+  assert.equal(failedRecord.source, 'plugin')
+  assert.equal(failedRecord.category, 'operation')
+  assert.equal(failedRecord.ok, false)
+  assert.equal(failedRecord.summary, '输入文本（0 字符）')
+  assert.equal(failedRecord.errorCode, 'INVALID_PARAMS')
 })
 
 for (const temp of temps) {

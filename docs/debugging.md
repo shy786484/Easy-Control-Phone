@@ -10,8 +10,8 @@
 4. 电脑执行 `adb devices`，看到 `<序列号>\tdevice` 即可
 
 ```bash
-# 插件自带的 adb，在插件目录下执行
-tools/platform-tools/adb.exe devices
+# 插件随包内置的 adb（Windows），在插件目录下执行；macOS/Linux 使用对应子目录
+tools/platform-tools/windows/adb.exe devices
 ```
 
 ## 各品牌入口

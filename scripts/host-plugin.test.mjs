@@ -11,10 +11,11 @@ import { installSkillProvider } from '../lib/skill-provider.js'
 import { SessionHub, HubError } from '../lib/core/session-hub.js'
 import { createPhoneActions } from '../lib/phone/actions.js'
 import { createEventLog, createHistoryStore, eventsPathFor, historyOptionsFromSettings } from '../lib/phone/history.js'
+import * as adbAudit from '../lib/phone/adb-audit.js'
 
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 // 每次宿主测试使用独立临时 DSH_HOME，绝不读写真实用户历史/事件文件。
-const testHome = mkdtempSync(join(tmpdir(), 'easycast-host-'))
+const testHome = mkdtempSync(join(tmpdir(), 'easy-control-phone-host-'))
 test.after(() => { try { rmSync(testHome, { recursive: true, force: true }) } catch {} })
 
 class FakeTarget extends EventEmitter {
@@ -128,7 +129,7 @@ test('activate:false 的无线会话自动恢复后仍不占用 activeId', async
   await hub.dispose()
 })
 
-test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字段、settings 兼容、可清理', async () => {
+test('宿主 apply 注册规范路由与 skill provider：Config 仅保留投屏字段、settings 兼容、可清理', async () => {
   const coreHttp = await import('../lib/core/http.js')
   const coreHub = await import('../lib/core/session-hub.js')
   const indexUrl = new URL('../lib/index.js', import.meta.url)
@@ -138,17 +139,17 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
     .replace(/^export /gm, '')
     .replaceAll('import.meta.url', 'entry')
   const canonicalPaths = [
-    '/dsh-adb-easycast/api/status', '/dsh-adb-easycast/api/connect', '/dsh-adb-easycast/api/disconnect',
-    '/dsh-adb-easycast/api/activate', '/dsh-adb-easycast/api/select', '/dsh-adb-easycast/api/control',
-    '/dsh-adb-easycast/api/adb/connect', '/dsh-adb-easycast/api/adb/tcpip', '/dsh-adb-easycast/api/adb/pair',
-    '/dsh-adb-easycast/api/adb/disconnect', '/dsh-adb-easycast/api/stream',
-    '/dsh-adb-easycast/api/history', '/dsh-adb-easycast/api/events',
-    '/dsh-adb-easycast/api/config',
-    '/dsh-adb-easycast/audio-worklet.js', '/dsh-adb-easycast/engine-worker.js'
+    '/easy-control-phone/api/status', '/easy-control-phone/api/connect', '/easy-control-phone/api/disconnect',
+    '/easy-control-phone/api/activate', '/easy-control-phone/api/select', '/easy-control-phone/api/control',
+    '/easy-control-phone/api/adb/connect', '/easy-control-phone/api/adb/tcpip', '/easy-control-phone/api/adb/pair',
+    '/easy-control-phone/api/adb/disconnect', '/easy-control-phone/api/stream',
+    '/easy-control-phone/api/history', '/easy-control-phone/api/events',
+    '/easy-control-phone/api/history/manual',
+    '/easy-control-phone/api/config',
+    '/easy-control-phone/audio-worklet.js', '/easy-control-phone/engine-worker.js'
   ]
-  const legacyPaths = canonicalPaths.map((path) => path.replace('/dsh-adb-easycast/', '/dsh-phone-mirror/'))
 
-  function runHost(config) {
+  function runHost(config, providerExtras = {}) {
     let configShape = null
     function schema(kind, extra = {}) {
       const node = { kind, ...extra }
@@ -175,18 +176,22 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
     let provider = null
     let getSettingsFromAndroid = null
     const warnings = []
+    const hooks = new Map()
+    const registerHook = (event, handler) => { const list = hooks.get(event) ?? []; list.push(handler); hooks.set(event, list); return () => { const current = hooks.get(event) ?? []; const index = current.indexOf(handler); if (index >= 0) current.splice(index, 1) } }
     const providerCalls = { android: 0, ios: 0 }
     // 使用临时目录作为 DSH_HOME，避免测试读写真实用户的历史文件；记录宿主轮询定时器回调以便驱动事件。
     const fakeProcess = { env: { DSH_HOME: testHome }, argv: [], platform: process.platform }
     const intervals = []
     const context = {
       ...coreHttp, ...coreHub, installSkillProvider, entry: indexUrl, URL, readFileSync, existsSync, join, process: fakeProcess, isIPv4, z,
+      ...adbAudit,
       createPhoneActions,
       createHistoryStore,
       historyOptionsFromSettings,
       createEventLog,
       eventsPathFor,
-      createAndroidProvider: ({ getSettings }) => { providerCalls.android += 1; getSettingsFromAndroid = getSettings; return { binary: 'adb-stub', status: async () => ({ ok: true, version: 'stub', devices: [] }) } },
+      on: registerHook,
+      createAndroidProvider: ({ getSettings }) => { providerCalls.android += 1; getSettingsFromAndroid = getSettings; return { binary: 'adb-stub', status: async () => ({ ok: true, version: 'stub', devices: [] }), ...providerExtras } },
       createIosProvider: () => { providerCalls.ios += 1; return { status: async () => ({ ok: true, devices: [] }) } },
       queryUsbmuxDevices: async () => ({ ok: true, devices: [] }), clearInterval() {}, setInterval(fn, ms) { intervals.push({ fn, ms }); return { unref() {} } }
     }
@@ -195,9 +200,10 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
     const ctxFiber = {}
     const ctx = {
       fiber: ctxFiber,
+      on: registerHook,
       logger: { info() {}, warn: (message) => warnings.push(String(message)) },
       effect: (callback) => { cleanup = callback() },
-      loader: { entries: () => [loaderEntry ?? { options: { id: 'dsh-adb-easycast' }, fiber: ctxFiber }] },
+      loader: { entries: () => [loaderEntry ?? { options: { id: 'easy-control-phone' }, fiber: ctxFiber }] },
       inject: (deps, callback) => {
         injectCalls.push([...deps])
         if (deps.includes('settings')) {
@@ -210,7 +216,7 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
     }
     loaded.apply(ctx, config)
     const tick = () => { for (const entry of intervals) if (entry.ms === 1000) entry.fn() }
-    return { loaded, configShape: () => configShape, registered, disposed, injectCalls, warnings, providerCalls, getSettings: getSettingsFromAndroid, getProvider: () => provider, settingsPages, tick, intervals, cleanup: () => cleanup?.(), cleanupSkill: () => skillCleanup?.(), cleanupSettings: () => settingsCleanup?.() }
+    return { loaded, configShape: () => configShape, registered, disposed, injectCalls, warnings, providerCalls, getSettings: getSettingsFromAndroid, getProvider: () => provider, settingsPages, tick, intervals, hooks, cleanup: () => cleanup?.(), cleanupSkill: () => skillCleanup?.(), cleanupSettings: () => settingsCleanup?.() }
   }
 
   const enabled = runHost({})
@@ -247,8 +253,7 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
   assert.equal(settings.autoOpenScreenOnAction, false)
   assert.deepEqual(enabled.providerCalls, { android: 1, ios: 1 })
   for (const path of canonicalPaths) assert.ok(enabled.registered.has(path), `缺少规范路由 ${path}`)
-  for (const path of legacyPaths) assert.ok(enabled.registered.has(path), `缺少兼容路由 ${path}`)
-  assert.equal(enabled.registered.size, canonicalPaths.length * 2)
+  assert.equal(enabled.registered.size, canonicalPaths.length)
   assert.ok(enabled.injectCalls.some((deps) => deps.length === 1 && deps[0] === 'skills'))
   assert.ok(enabled.injectCalls.some((deps) => deps.length === 1 && deps[0] === 'settings'))
   assert.equal(enabled.settingsPages.length, 1)
@@ -270,44 +275,79 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
     return { status, headers: response.headers, body: response.body, response }
   }
   // 预置历史文件（模拟 CLI 进程写入）：验证 /history 的筛选与搜索生效。
-  const historyForTest = createHistoryStore({ filePath: join(testHome, 'tmp', 'easycast', 'history.json'), persist: true, now: () => 500 })
+  const historyForTest = createHistoryStore({ filePath: join(testHome, 'tmp', 'easy-control-phone', 'history.json'), persist: true, now: () => 500 })
   historyForTest.record({ action: 'tap', title: '点击屏幕', device: { deviceId: 'android:A', platform: 'android', serial: 'A', model: 'Pixel 8' }, ok: true })
   historyForTest.record({ action: 'swipe', title: '滑动屏幕', device: { deviceId: 'android:B', platform: 'android', serial: 'B', model: 'Mi 14' }, ok: false, errorCode: 'DEVICE_OFFLINE' })
   historyForTest.record({ action: 'tap', title: '点击屏幕', device: { deviceId: 'android:B', platform: 'android', serial: 'B', model: 'Mi 14' }, ok: true })
   const allHistory = JSON.parse(await (async () => {
-    const handler = enabled.registered.get('/dsh-adb-easycast/api/history').handler
+    const handler = enabled.registered.get('/easy-control-phone/api/history').handler
     let payload = ''
     const res = { headersSent: false, writeHead() { this.headersSent = true }, end(value) { payload = value }, on() {} }
-    await handler({ method: 'GET', url: '/dsh-adb-easycast/api/history', headers: { host: '127.0.0.1:51507', origin: 'http://127.0.0.1:51507' }, socket: { remoteAddress: '127.0.0.1' }, on() {} }, res)
+    await handler({ method: 'GET', url: '/easy-control-phone/api/history', headers: { host: '127.0.0.1:51507', origin: 'http://127.0.0.1:51507' }, socket: { remoteAddress: '127.0.0.1' }, on() {} }, res)
     return payload
   })())
   assert.equal(allHistory.ok, true)
   assert.equal(allHistory.total, 3)
   const filteredHistory = JSON.parse(await (async () => {
-    const handler = enabled.registered.get('/dsh-adb-easycast/api/history').handler
+    const handler = enabled.registered.get('/easy-control-phone/api/history').handler
     let payload = ''
     const res = { headersSent: false, writeHead() { this.headersSent = true }, end(value) { payload = value }, on() {} }
-    await handler({ method: 'GET', url: '/dsh-adb-easycast/api/history?device=android:B&action=tap&q=mi', headers: { host: '127.0.0.1:51507', origin: 'http://127.0.0.1:51507' }, socket: { remoteAddress: '127.0.0.1' }, on() {} }, res)
+    await handler({ method: 'GET', url: '/easy-control-phone/api/history?device=android:B&action=tap&q=mi', headers: { host: '127.0.0.1:51507', origin: 'http://127.0.0.1:51507' }, socket: { remoteAddress: '127.0.0.1' }, on() {} }, res)
     return payload
   })())
   assert.equal(filteredHistory.total, 1, 'device+action+q 组合筛选命中 1 条')
   assert.equal(filteredHistory.records[0].device.deviceId, 'android:B')
   assert.equal(filteredHistory.records[0].action, 'tap')
   const failedHistory = JSON.parse(await (async () => {
-    const handler = enabled.registered.get('/dsh-adb-easycast/api/history').handler
+    const handler = enabled.registered.get('/easy-control-phone/api/history').handler
     let payload = ''
     const res = { headersSent: false, writeHead() { this.headersSent = true }, end(value) { payload = value }, on() {} }
-    await handler({ method: 'GET', url: '/dsh-adb-easycast/api/history?ok=false', headers: { host: '127.0.0.1:51507', origin: 'http://127.0.0.1:51507' }, socket: { remoteAddress: '127.0.0.1' }, on() {} }, res)
+    await handler({ method: 'GET', url: '/easy-control-phone/api/history?ok=false', headers: { host: '127.0.0.1:51507', origin: 'http://127.0.0.1:51507' }, socket: { remoteAddress: '127.0.0.1' }, on() {} }, res)
     return payload
   })())
   assert.equal(failedHistory.total, 1)
   assert.equal(failedHistory.records[0].errorCode, 'DEVICE_OFFLINE')
-  // 事件日志位于 testHome/tmp/easycast/events.jsonl；用与运行时相同的 createEventLog 写入新操作。
-  const eventLog = createEventLog(eventsPathFor(join(testHome, 'tmp', 'easycast', 'history.json')))
-
+  // 手动投屏操作由客户端上报：校验受控动作、补设备信息并写入共享历史。
+  const manualResponse = await callRoute(enabled, 'POST', '/easy-control-phone/api/history/manual', {
+    action: 'tap', title: '点击', summary: '点击 (540, 1200)', deviceId: 'android:9429a549', ok: true, startedAt: Date.now() - 15, finishedAt: Date.now()
+  })
+  assert.equal(manualResponse.status, 200)
+  const manualBody = JSON.parse(manualResponse.body)
+  assert.equal(manualBody.ok, true)
+  assert.equal(manualBody.record.source, 'manual')
+  assert.equal(manualBody.record.category, 'operation')
+  assert.equal(manualBody.record.action, 'tap')
+  assert.equal(manualBody.record.device.deviceId, 'android:9429a549')
+  assert.equal(manualBody.record.device.serial, '9429a549')
+  const manualHistory = JSON.parse((await callRoute(enabled, 'GET', '/easy-control-phone/api/history?source=manual&category=operation&q=540')).body)
+  assert.equal(manualHistory.total, 1)
+  assert.equal(manualHistory.records[0].summary, '点击 (540, 1200)')
+  const rejectedManual = await callRoute(enabled, 'POST', '/easy-control-phone/api/history/manual', { action: 'not-allowed', deviceId: 'android:9429a549', ok: true })
+  assert.equal(rejectedManual.status, 400)
+  const missingDevice = await callRoute(enabled, 'POST', '/easy-control-phone/api/history/manual', { action: 'tap', summary: '点击 (1, 2)', ok: true })
+  assert.equal(missingDevice.status, 400)
+  // 插件界面的连接/断开路由也要写入操作历史，来源为插件；本夹具的 android provider 不支持建会话，因此连接失败要如实记录。
+  const connectResponse = await callRoute(enabled, 'POST', '/easy-control-phone/api/connect', { platform: 'android', serial: 'C1', mode: 'screencap', maxSize: 720 })
+  assert.equal(connectResponse.status, 400, String(connectResponse.body))
+  const connectHistory = JSON.parse((await callRoute(enabled, 'GET', '/easy-control-phone/api/history?action=connect&source=plugin')).body)
+  assert.equal(connectHistory.total, 1)
+  assert.equal(connectHistory.records[0].title, '连接设备')
+  assert.equal(connectHistory.records[0].summary, '连接 Android C1')
+  assert.equal(connectHistory.records[0].category, 'operation')
+  assert.equal(connectHistory.records[0].ok, false)
+  assert.equal(connectHistory.records[0].errorCode, 'ROUTE_FAILED')
+  assert.equal(connectHistory.records[0].device.deviceId, 'android:C1')
+  const disconnectResponse = await callRoute(enabled, 'POST', '/easy-control-phone/api/disconnect', { deviceId: 'android:C1' })
+  assert.equal(disconnectResponse.status, 200)
+  const disconnectHistory = JSON.parse((await callRoute(enabled, 'GET', '/easy-control-phone/api/history?action=disconnect&source=plugin')).body)
+  assert.equal(disconnectHistory.total, 1)
+  assert.equal(disconnectHistory.records[0].summary, '断开连接 android:C1')
+  assert.equal(disconnectHistory.records[0].ok, true)
+  // 事件日志位于 testHome/tmp/easy-control-phone/events.jsonl；用与运行时相同的 createEventLog 写入新操作。
+  const eventLog = createEventLog(eventsPathFor(join(testHome, 'tmp', 'easy-control-phone', 'history.json')))
   // 开关关闭：SSE 连接收到 ready(关闭)，新操作事件写入后轮询不广播 operation-start。
   enabled.tick()
-  const sseClosed = await callRoute(enabled, 'GET', '/dsh-adb-easycast/api/events')
+  const sseClosed = await callRoute(enabled, 'GET', '/easy-control-phone/api/events')
   assert.equal(sseClosed.status, 200)
   assert.match(String(sseClosed.response.body), /"type":"ready"/)
   assert.match(String(sseClosed.response.body), /"autoOpenScreenOnAction":false/)
@@ -317,13 +357,135 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
 
   // 开启开关的新宿主实例：写入事件日志后轮询会把 operation-start 广播给订阅的 SSE 连接。
   const autoHost = runHost({ autoOpenScreenOnAction: true })
-  const sseOpen = await callRoute(autoHost, 'GET', '/dsh-adb-easycast/api/events')
+  const sseOpen = await callRoute(autoHost, 'GET', '/easy-control-phone/api/events')
   assert.match(String(sseOpen.response.body), /"autoOpenScreenOnAction":true/)
   autoHost.tick()
   eventLog.emit({ type: 'operation-start', action: 'tap', title: '点击屏幕', device: { deviceId: 'android:A', platform: 'android', serial: 'A' }, time: 3 })
   autoHost.tick()
   assert.match(String(sseOpen.response.body), /"type":"operation-start"/, '开启后广播新操作事件')
   assert.match(String(sseOpen.response.body), /"action":"tap"/)
+  // 宿主 tools/execute 钩子：开关关闭不广播；开启后直接 adb 在执行前经 SSE 广播 operation-start（按目标设备去重）。
+  const toolMiddlewareOf = (host) => {
+    const list = host.hooks.get('tools/execute') ?? []
+    assert.equal(list.length, 1, '宿主应注册一个 tools/execute 审计中间件')
+    return list[0]
+  }
+  const sseEventsSince = (response, offset) => String(response.body).slice(offset)
+    .split(/\n\n/)
+    .map((chunk) => chunk.trim())
+    .filter((chunk) => chunk.startsWith('data: '))
+    .map((chunk) => JSON.parse(chunk.slice('data: '.length)))
+  const toolResultValue = { isError: false, value: { kind: 'foreground', exitCode: 0, stdout: 'ok', stderr: '' } }
+  const disabledTool = toolMiddlewareOf(enabled)
+  let disabledNextCalls = 0
+  const disabledArgs = { command: 'adb -s 9429a549 shell input tap 540 1200; adb devices -l' }
+  const disabledToolResult = await disabledTool({ name: 'pwsh', arguments: disabledArgs }, async () => { disabledNextCalls += 1; return toolResultValue })
+  assert.equal(disabledToolResult, toolResultValue)
+  assert.equal(disabledNextCalls, 1)
+  assert.equal(String(sseClosed.response.body).includes('"action":"adb"'), false, '开关关闭时直接 adb 不广播')
+  const autoTool = toolMiddlewareOf(autoHost)
+  const beforeDirect = String(sseOpen.response.body).length
+  let autoNextCalls = 0
+  const autoCommand = 'adb -s 9429a549 shell input tap 540 1200; adb -s 9429a549 shell input keyevent 3; adb -s B2 shell swipe 1 2 3 4; adb devices -l; adb -s 9429a549 shell getprop ro.product.model'
+  const autoArgs = { command: autoCommand }
+  const autoDirectResult = await autoTool({ name: 'pwsh', arguments: autoArgs }, async () => { autoNextCalls += 1; return toolResultValue })
+  assert.equal(autoDirectResult, toolResultValue)
+  assert.equal(autoNextCalls, 1)
+  assert.deepEqual(autoArgs, { command: autoCommand }, '钩子不修改工具参数')
+  const directEvents = sseEventsSince(sseOpen.response, beforeDirect)
+  assert.equal(directEvents.length, 2, '只按目标设备广播一次，只读查询不触发')
+  const autoEvent = directEvents.find((event) => event.device?.serial === '9429a549')
+  assert.equal(autoEvent.type, 'operation-start')
+  assert.equal(autoEvent.action, 'adb')
+  assert.equal(autoEvent.title, 'ADB 命令')
+  assert.equal(autoEvent.device.deviceId, 'android:9429a549')
+  assert.equal(autoEvent.device.platform, 'android')
+  assert.equal(typeof autoEvent.time, 'number')
+  assert.equal(directEvents.some((event) => event.device?.serial === 'B2'), true, '同一命令的第二个目标设备也只广播一次')
+  autoHost.tick()
+  assert.equal(sseEventsSince(sseOpen.response, beforeDirect).filter((event) => event.type === 'operation-start' && event.action === 'adb').length, 2, '直接 adb 事件不经事件日志重复广播')
+  // PTC 外层 run_code 不解析；内层 tools.pwsh 经同一钩子广播一次。
+  const beforePtc = String(sseOpen.response.body).length
+  const ptcResult = await autoTool({ name: 'run_code', arguments: { code: 'await tools.pwsh({ command: "adb -s PTC shell input tap 1 2" })' } }, async () => {
+    return autoTool({ name: 'pwsh', arguments: { command: 'adb -s PTC shell input tap 1 2' } }, async () => toolResultValue)
+  })
+  assert.equal(ptcResult, toolResultValue)
+  const ptcEvents = sseEventsSince(sseOpen.response, beforePtc)
+  assert.equal(ptcEvents.length, 1, 'PTC 内层工具只触发一次自动打开事件')
+  assert.equal(ptcEvents[0].device.deviceId, 'android:PTC')
+  // 运行期开关变化：关闭期间不广播；开启后由现有 config 广播机制生效并即时响应；再次关闭后立即停止。
+  let runtimeAutoOpen = false
+  const dynamicHost = runHost({ autoOpenScreenOnAction: { get: () => runtimeAutoOpen } })
+  const dynamicTool = toolMiddlewareOf(dynamicHost)
+  const sseDynamic = await callRoute(dynamicHost, 'GET', '/easy-control-phone/api/events')
+  assert.match(String(sseDynamic.response.body), /"autoOpenScreenOnAction":false/)
+  const beforeDynamicOff = String(sseDynamic.response.body).length
+  await dynamicTool({ name: 'pwsh', arguments: { command: 'adb -s DYN shell input tap 1 2' } }, async () => toolResultValue)
+  assert.equal(sseEventsSince(sseDynamic.response, beforeDynamicOff).length, 0, '运行期开关关闭时不广播')
+  runtimeAutoOpen = true
+  dynamicHost.tick()
+  assert.equal(sseEventsSince(sseDynamic.response, beforeDynamicOff).some((event) => event.type === 'config' && event.autoOpenScreenOnAction === true), true, '开启后按现有机制广播 config')
+  const afterDynamicConfigOn = String(sseDynamic.response.body).length
+  await dynamicTool({ name: 'pwsh', arguments: { command: 'adb -s DYN shell input tap 1 2' } }, async () => toolResultValue)
+  const dynamicOnEvents = sseEventsSince(sseDynamic.response, afterDynamicConfigOn)
+  assert.equal(dynamicOnEvents.length, 1)
+  assert.equal(dynamicOnEvents[0].type, 'operation-start')
+  assert.equal(dynamicOnEvents[0].action, 'adb')
+  assert.equal(dynamicOnEvents[0].device.serial, 'DYN')
+  runtimeAutoOpen = false
+  const afterDynamicOn = String(sseDynamic.response.body).length
+  await dynamicTool({ name: 'pwsh', arguments: { command: 'adb -s DYN shell input tap 3 4' } }, async () => toolResultValue)
+  assert.equal(sseEventsSince(sseDynamic.response, afterDynamicOn).length, 0, '关闭后立即停止广播')
+  dynamicHost.tick()
+  assert.equal(sseEventsSince(sseDynamic.response, afterDynamicOn).some((event) => event.type === 'config' && event.autoOpenScreenOnAction === false), true, '关闭后按现有机制广播 config')
+  dynamicHost.cleanupSkill()
+  dynamicHost.cleanup()
+  // 连接管理类：无线连接成功经 route 广播 action='adb-connect' 触发自动打开；失败与普通 /connect 不广播。
+  const routeHost = runHost({ autoOpenScreenOnAction: true }, {
+    connectAddress: async (rawAddress) => {
+      const address = String(rawAddress ?? '').trim()
+      if (address === '10.9.9.9:5555') return { status: 502, body: { ok: false, error: 'connect failed' } }
+      return { status: 200, body: { ok: true, message: 'connected to ' + address } }
+    },
+    pair: async (rawAddress) => {
+      const address = String(rawAddress ?? '').trim()
+      if (address === '10.9.9.9:37123') return { status: 200, body: { ok: true, paired: true, address: null, message: 'paired only' } }
+      return { status: 200, body: { ok: true, paired: true, address: '192.168.1.9:5555', message: 'paired and connected' } }
+    }
+  })
+  const sseRoute = await callRoute(routeHost, 'GET', '/easy-control-phone/api/events')
+  const beforeRoute = String(sseRoute.response.body).length
+  const routeConnected = await callRoute(routeHost, 'POST', '/easy-control-phone/api/adb/connect', { address: '192.168.1.9:5555' })
+  assert.equal(routeConnected.status, 200, String(routeConnected.body))
+  const routeEvents = sseEventsSince(sseRoute.response, beforeRoute)
+  assert.equal(routeEvents.length, 1)
+  assert.deepEqual(JSON.parse(JSON.stringify({ type: routeEvents[0].type, action: routeEvents[0].action, title: routeEvents[0].title, device: routeEvents[0].device })), {
+    type: 'operation-start', action: 'adb-connect', title: 'ADB 无线连接',
+    device: { deviceId: 'android:192.168.1.9:5555', platform: 'android', serial: '192.168.1.9:5555' }
+  })
+  const beforeRouteFail = String(sseRoute.response.body).length
+  const routeFailed = await callRoute(routeHost, 'POST', '/easy-control-phone/api/adb/connect', { address: '10.9.9.9:5555' })
+  assert.equal(routeFailed.status, 502, String(routeFailed.body))
+  assert.equal(sseEventsSince(sseRoute.response, beforeRouteFail).length, 0, '无线连接失败不广播自动打开')
+  const beforePlainConnect = String(sseRoute.response.body).length
+  const plainConnect = await callRoute(routeHost, 'POST', '/easy-control-phone/api/connect', { platform: 'android', serial: 'C9', mode: 'screencap', maxSize: 720 })
+  assert.equal(plainConnect.status, 400, String(plainConnect.body))
+  assert.equal(sseEventsSince(sseRoute.response, beforePlainConnect).length, 0, '普通 /connect 由客户端自身发起，不广播自动打开避免重复连接')
+  // 无线配对成功且已取得连接地址才广播 adb-pair；只配对未连接（address:null）不广播。
+  const beforePair = String(sseRoute.response.body).length
+  const pairConnected = await callRoute(routeHost, 'POST', '/easy-control-phone/api/adb/pair', { address: '192.168.1.9:37123', code: '123456' })
+  assert.equal(pairConnected.status, 200, String(pairConnected.body))
+  const pairEvents = sseEventsSince(sseRoute.response, beforePair)
+  assert.equal(pairEvents.length, 1)
+  assert.equal(pairEvents[0].type, 'operation-start')
+  assert.equal(pairEvents[0].action, 'adb-pair')
+  assert.equal(pairEvents[0].device.deviceId, 'android:192.168.1.9:5555')
+  const beforePairOnly = String(sseRoute.response.body).length
+  const pairOnly = await callRoute(routeHost, 'POST', '/easy-control-phone/api/adb/pair', { address: '10.9.9.9:37123', code: '123456' })
+  assert.equal(pairOnly.status, 200, String(pairOnly.body))
+  assert.equal(sseEventsSince(sseRoute.response, beforePairOnly).length, 0, '配对成功但未取得连接地址时不自动打开')
+  routeHost.cleanupSkill()
+  routeHost.cleanup()
   autoHost.cleanupSkill()
   autoHost.cleanup()
   await flush()
@@ -332,7 +494,7 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
   assert.ok(provider, '应注册 skill provider')
   const candidates = await provider.list({})
   assert.equal(candidates.length, 1)
-  assert.equal(candidates[0].name, 'easycast-phone')
+  assert.equal(candidates[0].name, 'easy-control-phone')
   const loaded = await provider.get(candidates[0], {})
   assert.match(loaded.content, /操作手机/)
   assert.equal(loaded.resourceBase.kind, 'directory')
@@ -341,7 +503,7 @@ test('宿主 apply 注册旧路由与 skill provider：Config 仅保留投屏字
   enabled.cleanup()
   await flush()
   assert.equal(enabled.registered.size, 0)
-  assert.deepEqual(enabled.disposed.sort(), [...canonicalPaths, ...legacyPaths].sort())
+  assert.deepEqual(enabled.disposed.sort(), [...canonicalPaths].sort())
 
   const getter = runHost({ mode: { get: () => 'screencap' }, maxSize: { get: () => 0 } })
   assert.deepEqual(getter.warnings, [])

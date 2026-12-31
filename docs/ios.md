@@ -20,7 +20,7 @@
 | 磁盘空间 | 运行时解压后约 250 MB，位于 DSH 数据目录 |
 | 无线网络 | iPhone 与电脑处于同一局域网且未被 AP 客户端隔离 |
 
-运行时查找顺序：`DSH_PHONE_MIRROR_IOS_PYTHON` → 插件内 `tools/ios-runtime/<平台>` → npm 平台包 → 已缓存的 `~/.dsh/phone-mirror-ios-runtime/<版本>` → 按 `bridge/runtime-manifest.json` 从 Release 下载；全部不可用时回退到本机 Python 3.11+ 在 `~/.dsh/phone-mirror-ios-venv` 现场安装依赖。
+运行时查找顺序：`EASY_CONTROL_PHONE_IOS_PYTHON` → 插件内 `tools/ios-runtime/<平台>` → 上游 npm 平台包 → 已缓存的 DSH 数据目录 `easy-control-phone-ios-runtime/<版本>` → 按 `bridge/runtime-manifest.json` 从上游 Release 下载；全部不可用时回退到本机 Python 3.11+ 在 DSH 数据目录 `easy-control-phone-ios-venv` 现场安装依赖。
 
 ## USB 连接
 
@@ -107,10 +107,10 @@ Windows 未安装 Apple Devices / iTunes，或 `Apple Mobile Device Service` 未
 确认手机已解锁并信任本电脑；USB 连接后重新打开页签刷新。若设备管理器中该接口被其他驱动占用，切回 Apple USB 驱动。
 
 **长时间停在「正在连接…」**
-首次连接可能正在下载约 100 MB 运行时（已安装 npm 平台包时不下载），完成后缓存在 `~/.dsh/phone-mirror-ios-runtime/1`。若 GitHub 下载受阻，可按顺序尝试：
-1. 手动下载 Release 中的 `dsh-phone-mirror-ios-runtime-win32-x64.zip`，解压到 `%USERPROFILE%\.dsh\phone-mirror-ios-runtime\1\`，确认存在 `python\python.exe`。
-2. 已有可用环境时，通过环境变量 `DSH_PHONE_MIRROR_IOS_PYTHON` 指向其 `python.exe`。
-3. 安装本机 Python 3.11+ 后重试，插件将在 `~/.dsh/phone-mirror-ios-venv` 自动安装依赖。
+首次连接可能正在下载约 100 MB 运行时（已安装 npm 平台包时不下载），完成后缓存在 DSH 数据目录的 `easy-control-phone-ios-runtime/1`。若 GitHub 下载受阻，可按顺序尝试：
+1. 手动下载上游 Release 中的 `dsh-phone-mirror-ios-runtime-win32-x64.zip`，解压到 DSH 数据目录的 `easy-control-phone-ios-runtime\1\`，确认存在 `python\python.exe`。
+2. 已有可用环境时，通过环境变量 `EASY_CONTROL_PHONE_IOS_PYTHON` 指向其 `python.exe`。
+3. 安装本机 Python 3.11+ 后重试，插件将在 DSH 数据目录的 `easy-control-phone-ios-venv` 自动安装依赖。
 
 若运行时已就绪仍卡住，多为开发者镜像挂载未完成，保持手机亮屏解锁后重试。
 

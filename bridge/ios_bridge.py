@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-dsh-adb-easycast iOS sidecar bridge (compatible with the legacy dsh-phone-mirror runtime protocol).
+easy-control-phone iOS sidecar bridge (compatible with the upstream dsh-phone-mirror runtime protocol).
 
 Wraps pymobiledevice3's CoreDevice ScreenStreamServer in a standalone process:
   - Prefers local / .plist.tmp pairing records when Windows AMDS leaves stale .plist files
@@ -1775,7 +1775,7 @@ async def cmd_serve(udid: str, port: int, wireless: bool, host: str = "", *, exp
         hid_warm = asyncio.create_task(warm_hid())
         address_task = asyncio.create_task(_learn_wireless_after_delay(udid)) if not wireless else None
 
-        if os.environ.get("PHONE_MIRROR_STDIN_QUIT") != "1" or sys.stdin is None:
+    if os.environ.get("EASY_CONTROL_PHONE_STDIN_QUIT") != "1" or sys.stdin is None:
             try:
                 await serve_task
             finally:
@@ -1851,7 +1851,7 @@ async def cmd_serve(udid: str, port: int, wireless: bool, host: str = "", *, exp
 
 def main() -> int:
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
-parser = argparse.ArgumentParser(description="dsh-adb-easycast iOS bridge")
+parser = argparse.ArgumentParser(description="easy-control-phone iOS bridge")
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve_p = sub.add_parser("serve")

@@ -700,14 +700,14 @@ test('hostProxy routes custom-scheme host stream and control through main thread
   engine.handle({
     type: 'open',
     hostProxy: true,
-    streamUrl: 'dsh-app://app/dsh-phone-mirror/api/stream?tabId=phone-mirror',
-    controlUrl: 'dsh-app://app/dsh-phone-mirror/api/control?tabId=phone-mirror',
+      streamUrl: 'dsh-app://app/easy-control-phone/api/stream?tabId=easy-control-phone',
+      controlUrl: 'dsh-app://app/easy-control-phone/api/control?tabId=easy-control-phone',
     directVideoUrl: 'http://127.0.0.1:49152/stream.bin'
   })
   try {
     const openMsg = hostMessages.find((m) => m.type === 'host-stream-open')
     assert.ok(openMsg, '应请求主线程代开宿主流')
-    assert.equal(openMsg.url, 'dsh-app://app/dsh-phone-mirror/api/stream?tabId=phone-mirror')
+    assert.equal(openMsg.url, 'dsh-app://app/easy-control-phone/api/stream?tabId=easy-control-phone')
 
     engine.handle({ type: 'host-stream-open-ok', id: openMsg.id, status: 200 })
     engine.handle({

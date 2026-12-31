@@ -1,13 +1,13 @@
 // 可选真机冒烟：node test/live-hardware-smoke.mjs <序列号A> <序列号B>
 // 仅建立/切换/断开投屏会话并读取视频流，不向真机注入触控或按键。
-// 可通过 ADB_PATH 指定 adb；系统 PATH 已有 adb 时可省略。
+// 始终使用随包内置 adb，不再读取 ADB_PATH 或系统 PATH。
 import { createAndroidProvider } from '../lib/providers/android/index.js';
 import { SessionHub } from '../lib/session-manager.js';
 import { KIND } from '../lib/core/frames.js';
 
 const serials = process.argv.slice(2);
 if (serials.length < 2) throw new Error('usage: node test/live-hardware-smoke.mjs <serialA> <serialB>');
-const cfg = { adbPath: process.env.ADB_PATH ?? '', mode: 'scrcpy', maxSize: 720, maxFps: 30, videoBitRate: 4_000_000, audio: false, screencapIntervalMs: 260, serverJar: '' };
+const cfg = { mode: 'scrcpy', maxSize: 720, maxFps: 30, videoBitRate: 4_000_000, audio: false, screencapIntervalMs: 260, serverJar: '' };
 const android = createAndroidProvider({ getSettings: () => cfg, warn: (m) => console.error('[warn]', m) });
 const hub = new SessionHub({ providers: { android }, autoTimers: false, warn: (m) => console.error('[hub]', m), log: (m) => console.log('[log]', m) });
 const buffers = new Map();

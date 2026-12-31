@@ -55,7 +55,7 @@ test('历史 ring 缓冲超过上限后淘汰最旧记录；clear 后为空', ()
 })
 
 test('历史持久化写入 JSON 并可跨实例恢复；禁用持久化时仅内存', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'easycast-history-'))
+  const dir = mkdtempSync(join(tmpdir(), 'easy-control-phone-history-'))
   const file = join(dir, 'history.json')
   try {
     const first = createHistoryStore({ filePath: file, persist: true, now: () => 123456 })
@@ -81,21 +81,21 @@ test('历史持久化写入 JSON 并可跨实例恢复；禁用持久化时仅�
   }
 })
 
-test('historyOptionsFromSettings：优先显式 file、其次 EASYCAST_HISTORY_FILE 与 DSH_HOME，无 DSH 环境时不落盘', () => {
+test('historyOptionsFromSettings：优先显式 file、其次 EASY_CONTROL_PHONE_HISTORY_FILE 与 DSH_HOME，无 DSH 环境时不落盘', () => {
   assert.deepEqual(historyOptionsFromSettings({}, {}), { persist: false, filePath: null })
   const withHome = historyOptionsFromSettings({}, { DSH_HOME: '/ds' })
   assert.equal(withHome.persist, true)
-  assert.equal(withHome.filePath, join('/ds', 'tmp', 'easycast', 'history.json'))
-  const withEnvFile = historyOptionsFromSettings({}, { EASYCAST_HISTORY_FILE: '/env/h.json' })
+  assert.equal(withHome.filePath, join('/ds', 'tmp', 'easy-control-phone', 'history.json'))
+  const withEnvFile = historyOptionsFromSettings({}, { EASY_CONTROL_PHONE_HISTORY_FILE: '/env/h.json' })
   assert.equal(withEnvFile.filePath, '/env/h.json')
   assert.equal(historyOptionsFromSettings({ historyFile: '/settings/h.json' }, {}).filePath, '/settings/h.json')
   assert.equal(historyOptionsFromSettings({ historyPersist: false }, { DSH_HOME: '/ds' }).persist, false)
-  assert.equal(historyOptionsFromSettings({}, { DSH_HOME: '/ds', EASYCAST_HISTORY_DISABLE: '1' }).persist, false)
-  assert.equal(historyOptionsFromSettings({}, { DSH_PROFILE_DIR: '/ds/profiles/web' }).filePath, join('/ds', 'tmp', 'easycast', 'history.json'))
+  assert.equal(historyOptionsFromSettings({}, { DSH_HOME: '/ds', EASY_CONTROL_PHONE_HISTORY_DISABLE: '1' }).persist, false)
+  assert.equal(historyOptionsFromSettings({}, { DSH_PROFILE_DIR: '/ds/profiles/web' }).filePath, join('/ds', 'tmp', 'easy-control-phone', 'history.json'))
 })
 
 test('事件日志 createEventLog：首轮只建立基线，之后增量返回 operation-start 与 operation，按 id 去重', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'easycast-events-'))
+  const dir = mkdtempSync(join(tmpdir(), 'easy-control-phone-events-'))
   const file = join(dir, 'events.jsonl')
   try {
     const writer = createEventLog(file)
@@ -132,23 +132,63 @@ test('客户端纯函数：自动打开判定（开关/当前页签/事件类型
   const moduleObj = { exports: {} }
   factory((name) => name === 'react' ? { createElement: () => null, useCallback: (fn) => fn, useEffect: () => {}, useMemo: (fn) => fn(), useRef: (init) => ({ current: init }), useState: (init) => [init, () => {}] } : {})
   // factory 内 module 是闭包私有，取全局导出需要经由 redirect；改为从源码的 pure 函数导出断言。
-  const pure = clientLf.match(/const AUTO_OPEN_ACTIONS = new Set\(\[[\s\S]*?const historySummaryOf = [\s\S]*?\n    }\n/)[0]
-  const ctx = { Set, Map, Array, String, Object, Number, Date, Boolean, console, TAB_KIND: 'dsh-adb-easycast' }
-  const { filterHistory, shouldAutoOpenForEvent, actionLabelOf } = runInNewContext(`${pure}\n({ filterHistory, shouldAutoOpenForEvent, actionLabelOf })`, ctx)
+  const pure = clientLf.match(/const autoOpenEnabledRef = \{ current: false \}[\s\S]*?const historySummaryOf = [\s\S]*?\n    }\n/)[0]
+  const ctx = { Set, Map, Array, String, Object, Number, Date, Boolean, console, TAB_KIND: 'easy-control-phone', fetch: async () => ({ ok: false }), BASE: '/easy-control-phone/api' }
+  const api = runInNewContext(`${pure}\n({ filterHistory, shouldAutoOpenForEvent, actionLabelOf, emitAutoOpenRequest, subscribeAutoOpen, autoOpenRequests, enqueueAutoOpenRequest })`, ctx)
+  const { filterHistory, shouldAutoOpenForEvent, actionLabelOf } = api
   const event = { type: 'operation', record: { action: 'tap', ok: true, device: { platform: 'android', serial: '9429a549', deviceId: 'android:9429a549', displayName: '2211133C' } } }
   assert.equal(shouldAutoOpenForEvent({ event, enabled: false, isOpen: false, activeKind: undefined }), false, '关闭时不打开')
   assert.equal(shouldAutoOpenForEvent({ event, enabled: true, isOpen: true, activeKind: 'dsh-better-sidebar:subagent' }), true, '开启且在其他页时打开')
-  assert.equal(shouldAutoOpenForEvent({ event, enabled: true, isOpen: true, activeKind: 'dsh-adb-easycast' }), false, '已在手机页签时不动作')
-  assert.equal(shouldAutoOpenForEvent({ event, enabled: true, isOpen: false, activeKind: 'dsh-adb-easycast' }), true, '侧栏折叠时打开')
+  assert.equal(shouldAutoOpenForEvent({ event, enabled: true, isOpen: true, activeKind: 'easy-control-phone' }), true, '已在手机页签时也要派发给面板补连接或聚焦')
+  assert.equal(shouldAutoOpenForEvent({ event, enabled: true, isOpen: false, activeKind: 'easy-control-phone' }), true, '侧栏折叠时打开')
   assert.equal(shouldAutoOpenForEvent({ event: { type: 'ready' }, enabled: true, isOpen: false }), false)
   const startEvent = { type: 'operation-start', action: 'tap', device: { platform: 'android', serial: '9429a549', deviceId: 'android:9429a549', displayName: '2211133C' } }
   assert.equal(shouldAutoOpenForEvent({ event: startEvent, enabled: false, isOpen: false }), false, 'operation-start 在关闭时也不打开')
   assert.equal(shouldAutoOpenForEvent({ event: startEvent, enabled: true, isOpen: false }), true, 'operation-start 在开启时打开')
-  assert.equal(shouldAutoOpenForEvent({ event: startEvent, enabled: true, isOpen: true, activeKind: 'dsh-adb-easycast' }), false, 'operation-start 在手机页签不动作')
+  assert.equal(shouldAutoOpenForEvent({ event: startEvent, enabled: true, isOpen: true, activeKind: 'easy-control-phone' }), true, 'operation-start 在手机页签也要派发，但不必重复 openTab')
   assert.equal(shouldAutoOpenForEvent({ event: { ...startEvent, action: 'list-devices' }, enabled: true, isOpen: false }), false, 'operation-start 只读动作不触发')
+  const adbStart = { type: 'operation-start', action: 'adb', title: 'ADB 命令', device: { deviceId: 'android:9429a549', platform: 'android', serial: '9429a549' }, time: 123 }
+  assert.equal(shouldAutoOpenForEvent({ event: adbStart, enabled: true, isOpen: false }), true, '直接 adb 设备操作也要自动打开')
+  assert.equal(shouldAutoOpenForEvent({ event: adbStart, enabled: false, isOpen: false }), false, '关闭时直接 adb 事件不打开')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbStart, action: 'adb-connect' }, enabled: true, isOpen: true, activeKind: 'dsh-better-sidebar:subagent' }), true, '无线连接管理成功事件在其他页签也要打开')
+  assert.equal(shouldAutoOpenForEvent({ event: adbStart, enabled: true, isOpen: true, activeKind: 'dsh-better-sidebar:subagent' }), true, '已展开其他页签时也要派发')
+  assert.equal(shouldAutoOpenForEvent({ event: adbStart, enabled: true, isOpen: true, activeKind: 'easy-control-phone' }), true, '已在手机页签时派发给面板补连接或聚焦')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbStart, action: 'list-devices' }, enabled: true, isOpen: false }), false, '只读动作不因放行 adb 而触发')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbStart, action: 'disconnect' }, enabled: true, isOpen: false }), false, '断开连接类操作不自动打开')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbStart, category: 'readonly' }, enabled: true, isOpen: false }), false, '只读分类的 adb 查询不自动打开')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbStart, action: 'adb-connect', category: 'connection' }, enabled: true, isOpen: false }), true, '无线连接成功事件（connection 分类）可触发')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbStart, action: 'adb-pair', category: 'connection' }, enabled: true, isOpen: false }), true, '无线配对并连上后的事件也可触发')
+  const adbRecord = { type: 'operation', record: { action: 'adb', ok: true, device: adbStart.device } }
+  assert.equal(shouldAutoOpenForEvent({ event: adbRecord, enabled: true, isOpen: false }), true, '成功的 adb 操作记录可触发')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbRecord, record: { ...adbRecord.record, category: 'readonly' } }, enabled: true, isOpen: false }), false, '只读 adb 记录不触发')
+  assert.equal(shouldAutoOpenForEvent({ event: { ...adbRecord, record: { ...adbRecord.record, ok: false } }, enabled: true, isOpen: false }), false, '失败的 adb 完成记录不触发')
   assert.equal(shouldAutoOpenForEvent({ event: { ...event, record: { ...event.record, ok: false } }, enabled: true, isOpen: false }), false)
   assert.equal(shouldAutoOpenForEvent({ event: { ...event, record: { ...event.record, action: 'list-devices' } }, enabled: true, isOpen: false }), false, '只读动作不触发')
   assert.equal(shouldAutoOpenForEvent({ event: { ...event, record: { ...event.record, action: 'input-text' } }, enabled: true, isOpen: false }), true)
+  // 手机面板尚未挂载/可见时的自动打开请求缓存：按目标设备去重、限制长度，订阅后按顺序消费。
+  const pushAutoOpen = (platform, serial, extra = {}) => api.emitAutoOpenRequest({ deviceId: `${platform}:${serial}`, platform, serial, action: 'adb', ...extra })
+  pushAutoOpen('android', 'S1', { at: 1 })
+  pushAutoOpen('android', 'S1', { at: 2 })
+  pushAutoOpen('ios', 'S2', { at: 3 })
+  pushAutoOpen('android', '')
+  assert.equal(api.autoOpenRequests.length, 2, '面板挂载前按目标设备去重缓存，忽略无效请求')
+  assert.deepEqual(JSON.parse(JSON.stringify(api.autoOpenRequests.map((r) => [r.platform, r.serial, r.at]))), [['android', 'S1', 2], ['ios', 'S2', 3]], '同一设备只留最近一条并保持原顺序')
+  const delivered = []
+  const unsubscribe = api.subscribeAutoOpen((request) => delivered.push(request))
+  assert.deepEqual(delivered.map((r) => r.serial), ['S1', 'S2'], '可见挂载后按顺序消费缓存请求')
+  assert.equal(api.autoOpenRequests.length, 0)
+  pushAutoOpen('android', 'S3')
+  assert.deepEqual(delivered.map((r) => r.serial), ['S1', 'S2', 'S3'], '已有监听时直接派发')
+  unsubscribe()
+  for (let i = 0; i < 12; i += 1) pushAutoOpen('android', 'D' + i)
+  assert.equal(api.autoOpenRequests.length, 10, '缓存最多 10 条')
+  assert.equal(api.autoOpenRequests[0].serial, 'D2')
+  assert.equal(api.autoOpenRequests[9].serial, 'D11')
+  const off = api.subscribeAutoOpen(() => { throw new Error('listener failed') })
+  assert.equal(api.autoOpenRequests.length, 0, '监听器异常被隔离且缓存仍被消费')
+  pushAutoOpen('android', 'AFTER')
+  off()
+  assert.equal(api.autoOpenRequests.length, 0, '派发时监听器异常不影响后续请求')
   const records = [
     { id: '1', action: 'tap', title: '点击屏幕', device: { deviceId: 'android:A', serial: 'A', model: 'Pixel 8', platform: 'android', displayName: 'Pixel 8' }, ok: true },
     { id: '2', action: 'swipe', title: '滑动屏幕', device: { deviceId: 'android:B', serial: 'B', model: 'Mi 14', platform: 'android', displayName: 'Mi 14' }, ok: false, errorCode: 'DEVICE_OFFLINE' },
@@ -161,4 +201,84 @@ test('客户端纯函数：自动打开判定（开关/当前页签/事件类型
   assert.deepEqual(filterHistory(records, { device: 'android:B', action: 'tap', query: 'mi' }).map((r) => r.id), ['3'])
   assert.equal(actionLabelOf('tap'), '点击')
   assert.equal(actionLabelOf('unknown-action'), 'unknown-action')
+})
+
+test('客户端模板中每个 setState 调用都对应已声明的 useState setter（防止 setHistoryEnabled 缺失导致历史读取失败）', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  const called = new Set([...source.matchAll(/(?<![.\w])(set[A-Z]\w*)\s*\(/g)].map((match) => match[1]))
+  const declared = new Set([...source.matchAll(/const\s*\[[^\]]*?,\s*(set[A-Z]\w*)\]\s*=\s*useState/g)].map((match) => match[1]))
+  const globals = new Set(['setTimeout', 'setInterval'])
+  const missing = [...called].filter((name) => !declared.has(name) && !globals.has(name))
+  assert.deepEqual(missing, [], `未声明的状态 setter：${missing.join(', ')}`)
+  assert.ok(declared.has('setHistoryEnabled'), 'historyEnabled 状态应已声明')
+  assert.match(source, /enabled: historyEnabled,\s*\n\s*onRefresh: loadHistory/)
+  assert.ok(source.includes('if (activeIdRef.current !== existing.deviceId) void focusDevice(existing.deviceId, false)'), '同一设备已聚焦时不重复切换焦点')
+  assert.ok(source.includes("if (!(right.isExpanded?.() && activeKind === TAB_KIND)) {"), '已在手机页签时不应重复 openTab')
+  assert.ok(source.includes('try { right.openTab?.(TAB_KIND) } catch {}'), 'openTab 异常不能阻断自动打开请求派发')
+  assert.ok(source.includes("'adb', 'adb-connect', 'adb-pair'"), '客户端自动打开动作要放行直接 adb、无线连接与配对事件')
+  assert.ok(source.includes("if (!event || event.type !== 'operation-start') return"), 'SSE 只在 operation-start 触发，完成事件不重复打开')
+  assert.ok(source.includes('autoOpenEnabledRef.current = event.autoOpenScreenOnAction === true'), '运行期开关变化由 config 事件生效')
+  assert.ok(source.includes('autoOpenEnabledRef.current = event.settings?.autoOpenScreenOnAction === true'), 'SSE ready 时同步开关状态')
+  const openTabIndex = source.indexOf('try { right.openTab?.(TAB_KIND) } catch {}')
+  const emitRequestIndex = source.indexOf('emitAutoOpenRequest({ deviceId: device.deviceId, platform: device.platform, serial: device.serial, action: event.action, at: Date.now() })')
+  assert.ok(openTabIndex > 0 && emitRequestIndex > openTabIndex, '先展开或切换到手机页签，再派发自动打开请求')
+  assert.ok(source.includes('if (!visible) return undefined'), '面板不可见时不订阅，请求先进入缓存')
+  const autoEffectStart = source.indexOf('const unsubscribe = subscribeAutoOpen')
+  const autoEffectEnd = source.indexOf('}, [connectTarget, focusDevice, quality, visible])', autoEffectStart)
+  assert.ok(autoEffectStart > 0 && autoEffectEnd > autoEffectStart)
+  const autoEffect = source.slice(autoEffectStart, autoEffectEnd)
+  assert.ok(source.includes('const connectingTargetsRef = useRef(new Set())'), '需要记录正在连接的目标设备')
+  assert.ok(source.includes('connectingTargetsRef.current.add(flightKey)'), '发起连接时同步登记目标')
+  assert.ok(source.includes('connectingTargetsRef.current.delete(flightKey)'), '连接结束（含失败）释放目标')
+  const inFlightIndex = autoEffect.indexOf("if (connectingTargetsRef.current.has(request.platform + ':' + request.serial))")
+  const autoConnectIndex = autoEffect.indexOf('void connectTarget({')
+  assert.ok(inFlightIndex > 0 && autoConnectIndex > inFlightIndex, '同一设备正在连接时收到自动请求不能再发起连接')
+  assert.ok(autoEffect.includes("if (activeIdRef.current !== existing.deviceId) void focusDevice(existing.deviceId, false)"), '同一设备已聚焦时不重复切换焦点')
+})
+
+test('插件主动操作：成功与执行失败都在执行前广播 operation-start，目标解析失败按显式设备广播，参数校验失败不广播', async () => {
+  const history = createHistoryStore({ now: () => 1000 })
+  const events = []
+  let getScreenCalls = 0
+  const android = {
+    status: async () => ({ ok: true, error: '', preparing: false, devices: [{ serial: 'A1', state: 'device', model: 'Pixel', platform: 'android', connection: 'usb' }] }),
+    deviceTools: {
+      async getScreen() { getScreenCalls += 1; throw new Error('模拟读取屏幕失败') }
+    }
+  }
+  const ios = { status: async () => ({ ok: true, error: '', preparing: false, devices: [] }) }
+  const hub = {
+    entries: new Map([['android:A1', {
+      id: 'android:A1', platform: 'android', serial: 'A1', state: 'running',
+      info: { state: 'running', platform: 'android', serial: 'A1', deviceId: 'android:A1', mode: 'scrcpy' },
+      target: { handleControl: async () => true }
+    }]]),
+    activeId: 'android:A1'
+  }
+  const registry = createPhoneActions({ hub, android, ios, getSettings: () => ({ historyPersist: false }), env: {}, onEvent: (event) => events.push(event), history })
+  const failed = await registry.call('tap', { device: 'android:A1', x: 10, y: 20 })
+  assert.equal(failed.ok, false)
+  assert.equal(getScreenCalls, 1)
+  assert.equal(events.length, 1, '执行失败时开始事件已经先发出')
+  assert.equal(events[0].type, 'operation-start')
+  assert.equal(events[0].action, 'tap')
+  assert.equal(events[0].device.deviceId, 'android:A1')
+  // 显式带平台前缀的目标离线/未发现（解析失败）仍先广播开始事件，让失败操作也能自动打开侧栏。
+  events.length = 0
+  const missing = await registry.call('tap', { device: 'android:OFFLINE1', x: 10, y: 20 })
+  assert.equal(missing.ok, false)
+  assert.equal(events.length, 1)
+  assert.equal(events[0].type, 'operation-start')
+  assert.equal(events[0].device.deviceId, 'android:OFFLINE1')
+  // 参数校验失败（未解析到目标）不广播，保持既有“只读/无效动作不触发”语义。
+  events.length = 0
+  const invalid = await registry.call('tap', { x: 99999, y: 20 })
+  assert.equal(invalid.ok, false)
+  assert.equal(events.length, 0)
+  // 只读动作不广播。
+  events.length = 0
+  const listed = await registry.call('list-devices', {})
+  assert.equal(listed.ok, true)
+  assert.equal(events.length, 0)
 })

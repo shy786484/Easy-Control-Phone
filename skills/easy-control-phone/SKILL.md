@@ -1,16 +1,16 @@
 ---
-name: easycast-phone
+name: easy-control-phone
 description: "操作已连接的 Android 手机或 iPhone：列出/选择设备、读取状态、点击、长按、滑动、按键、输入文本、截屏、录屏、通知面板、安装/卸载应用、推送/拉取文件。当用户要求操作手机、控制手机、点手机屏幕、在手机上输入、查看手机状态/截图、安装应用或传输文件时使用。"
 whenToUse: "用户提出操作手机、控制手机、点按/滑动/输入/截图/录屏/安装应用/传输文件等请求，且需要真实设备操作时。"
 ---
 
-# 手机操作（easycast-phone）
+# 手机操作（easy-control-phone）
 
 ## 何时使用
 
 - 用户要求操作、控制或查看已连接的 Android 手机 / iPhone，例如：点一下屏幕、长按、滑动、返回/Home、输入文字、截屏、录屏、打开通知栏、安装/卸载应用、推送/拉取文件。
 - 用户要求先查看有哪些手机、当前默认设备、屏幕尺寸/旋转/锁屏/前台应用等状态。
-- 用户没有明确说“用 easycast”，但只要意图是操作真实手机，就应使用本 skill。
+- 用户没有明确说“用 easy-control-phone”，但只要意图是操作真实手机，就应使用本 skill。
 
 ## 何时不要使用
 
@@ -25,15 +25,15 @@ whenToUse: "用户提出操作手机、控制手机、点按/滑动/输入/截�
 本 skill 自带 CLI 脚本。使用 skill 加载结果给出的资源目录路径，执行：
 
 ```text
-node <资源目录>/scripts/easycast.mjs <action> [--key value ...]
-node <资源目录>/scripts/easycast.mjs <action> --json '{"key":"value"}'
+node <资源目录>/scripts/easy-control-phone.mjs <action> [--key value ...]
+node <资源目录>/scripts/easy-control-phone.mjs <action> --json '{"key":"value"}'
 ```
 
 - 动作名使用小写短横线形式（如 `list-devices`、`get-device-state`、`long-press`）。
 - 参数使用 `--kebab-case` 形式，CLI 会转换为动作参数；整数参数会自动转成数字。
 - 每次调用输出单行 JSON：成功 `{ok:true,action,device?,data,warnings?}`；失败 `{ok:false,action,error:{code,message,details?,retryable}}`。
 - 先读 JSON 的 `ok`、`data`、`warnings`、`error`，不要把失败当成功；`retryable:true` 才考虑重试。
-- 可用 `node <资源目录>/scripts/easycast.mjs --help` 查看动作列表，`<action> --help` 查看参数。
+- 可用 `node <资源目录>/scripts/easy-control-phone.mjs --help` 查看动作列表，`<action> --help` 查看参数。
 
 ## 可用动作与参数
 
@@ -64,32 +64,32 @@ node <资源目录>/scripts/easycast.mjs <action> --json '{"key":"value"}'
 
 ```text
 # 1. 先看有哪些设备（只读）
-node <资源目录>/scripts/easycast.mjs list-devices
+node <资源目录>/scripts/easy-control-phone.mjs list-devices
 
 # 2. 读取默认设备状态（只读）
-node <资源目录>/scripts/easycast.mjs get-device-state
+node <资源目录>/scripts/easy-control-phone.mjs get-device-state
 
 # 3. 指定设备读取状态
-node <资源目录>/scripts/easycast.mjs get-device-state --device android:2211133C
+node <资源目录>/scripts/easy-control-phone.mjs get-device-state --device android:2211133C
 
 # 4. 点击、滑动、返回
-node <资源目录>/scripts/easycast.mjs tap --x 540 --y 1200
-node <资源目录>/scripts/easycast.mjs swipe --from-x 540 --from-y 1800 --to-x 540 --to-y 600 --duration-ms 300
-node <资源目录>/scripts/easycast.mjs press-key --key back
+node <资源目录>/scripts/easy-control-phone.mjs tap --x 540 --y 1200
+node <资源目录>/scripts/easy-control-phone.mjs swipe --from-x 540 --from-y 1800 --to-x 540 --to-y 600 --duration-ms 300
+node <资源目录>/scripts/easy-control-phone.mjs press-key --key back
 
 # 5. 输入文本与截屏
-node <资源目录>/scripts/easycast.mjs input-text --text "hello"
-node <资源目录>/scripts/easycast.mjs screenshot
+node <资源目录>/scripts/easy-control-phone.mjs input-text --text "hello"
+node <资源目录>/scripts/easy-control-phone.mjs screenshot
 
 # 6. 文件与录屏
-node <资源目录>/scripts/easycast.mjs push-file --local-path D:/tmp/a.txt --remote-path /sdcard/Download/a.txt
-node <资源目录>/scripts/easycast.mjs pull-file --remote-path /sdcard/Download/a.txt
-node <资源目录>/scripts/easycast.mjs record-screen --duration-sec 5
+node <资源目录>/scripts/easy-control-phone.mjs push-file --local-path D:/tmp/a.txt --remote-path /sdcard/Download/a.txt
+node <资源目录>/scripts/easy-control-phone.mjs pull-file --remote-path /sdcard/Download/a.txt
+node <资源目录>/scripts/easy-control-phone.mjs record-screen --duration-sec 5
 ```
 
 ## 环境与安全边界
 
-- 本地文件路径必须在允许根内：默认托管输出目录为 `$DSH_HOME/tmp/easycast`（未设置 `DSH_HOME` 时为 `~/.dsh/tmp/easycast`）；可用环境变量 `EASYCAST_OUTPUT_DIR` 指定输出目录，用 `EASYCAST_ALLOWED_PATHS`（多个路径用系统路径分隔符分隔）追加允许根。
-- `ADB_PATH` 可指定 adb 可执行文件；未设置时使用 PATH 或插件自带的 platform-tools。
+- 本地文件路径必须在允许根内：默认托管输出目录为 `$DSH_HOME/tmp/easy-control-phone`（未设置 `DSH_HOME` 时为 `~/.dsh/tmp/easy-control-phone`）；可用环境变量 `EASY_CONTROL_PHONE_OUTPUT_DIR` 指定输出目录，用 `EASY_CONTROL_PHONE_ALLOWED_PATHS`（多个路径用系统路径分隔符分隔）追加允许根。
+- adb 始终使用插件随包内置副本（位于插件 `tools/platform-tools/`，由插件管理）；不要设置或依赖 `ADB_PATH`、`adbPath` 或系统 `PATH`。不支持的平台/架构会返回明确的不可用提示。
 - 不要绕过锁屏凭据；不要在没有用户确认时卸载应用、熄屏或覆盖设备文件。
 - 失败时读取 `error.code`：`DEVICE_AMBIGUOUS` 需要先用 `list-devices` 查看候选并显式传 `--device`；`DEVICE_OFFLINE`/`ADB_UNAVAILABLE`/`TIMEOUT` 可重试；`NOT_SUPPORTED` 表示平台不支持，不要重试。

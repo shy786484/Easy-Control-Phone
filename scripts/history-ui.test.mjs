@@ -1,0 +1,562 @@
+// 操作历史界面增强与预设工具栏布局回归：
+// 1) 历史请求控制器：清除/轮询竞态的真实异步行为（Promise + 桩 fetch，不触网、不触碰真实历史）；
+// 2) 客户端源码中的拖拽、键盘、折叠、内联二次确认清除与工具栏网格静态约束。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+
+const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+
+const plain = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)))
+
+let cachedClientTest = null
+function getClientTest() {
+  if (cachedClientTest) return cachedClientTest
+  let definition = null
+  const windowObject = {
+    __ModuleLoader__: { load(def) { definition = def } },
+    location: { protocol: 'http:', host: '127.0.0.1:58389' },
+    addEventListener() {}, removeEventListener() {},
+    setTimeout, clearTimeout
+  }
+  const documentObject = {
+    addEventListener() {}, removeEventListener() {},
+    documentElement: { classList: { add() {}, remove() {} } },
+    head: { appendChild() {} }, body: { appendChild() {} },
+    createElement() { return { style: {}, setAttribute() {}, appendChild() {} } },
+    querySelector() { return null }
+  }
+  const sandbox = {
+    window: windowObject, document: documentObject, console, URLSearchParams, URL,
+    setTimeout, clearTimeout, setInterval, clearInterval, AbortSignal, performance,
+    fetch: async () => ({ ok: false }), navigator: { userAgent: '', platform: 'Win32' }
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'lib/client.js' })
+  assert.ok(definition && typeof definition.factory === 'function', 'client 模块应注册到 window.__ModuleLoader__')
+  const ReactStub = new Proxy({ createElement: () => null }, { get: (target, key) => (key in target ? target[key] : () => {}) })
+  const exportsObject = definition.factory((name) => { if (name === 'react') return ReactStub; throw new Error('unexpected require: ' + name) })
+  assert.ok(exportsObject && exportsObject.__test, '应导出 __test')
+  // vm 新上下文里的数组/对象原型与测试 realm 不同；把控制器快照与 onChange 状态归一化为普通 JSON 值。
+  const rawCreate = exportsObject.__test.createHistoryController
+  cachedClientTest = {
+    ...exportsObject.__test,
+    createHistoryController: (options = {}) => {
+      const rawOnChange = options.onChange
+      const controller = rawCreate({
+        ...options,
+        onChange: typeof rawOnChange === 'function' ? (state) => rawOnChange(plain(state)) : rawOnChange
+      })
+      return { ...controller, getSnapshot: () => plain(controller.getSnapshot()) }
+    }
+  }
+  return cachedClientTest
+}
+
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+function jsonResponse(status, body) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body }
+}
+
+function extractCss() {
+  const matched = source.match(/const CSS = `([\s\S]*?)`\n\n    function mountStyles/)
+  assert.ok(matched, '应能从 client.js 提取 CSS 模板')
+  return matched[1]
+}
+
+test('历史控制器：GET 读取状态与较旧读取响应不覆盖较新结果', async () => {
+  const api = getClientTest()
+  let step = 0
+  const calls = []
+  const changes = []
+  const controller = api.createHistoryController({
+    fetchImpl: async (url, init) => {
+      calls.push({ url, method: init?.method, cache: init?.cache })
+      step += 1
+      if (step === 1) return jsonResponse(200, { records: [{ id: 'r1', action: 'tap' }], enabled: true })
+      if (step === 2) return jsonResponse(500, { error: '历史文件损坏' })
+      if (step === 3) return jsonResponse(200, { records: [{ id: 'r2', action: 'swipe' }], enabled: false })
+      return jsonResponse(500, {})
+    },
+    onChange: (state) => changes.push(state)
+  })
+  assert.deepEqual(controller.getSnapshot(), { records: [], enabled: true, loading: false, error: '', clearing: false })
+  await controller.load()
+  assert.deepEqual(calls[0], { url: '/easy-control-phone/api/history?limit=500', method: 'GET', cache: 'no-store' })
+  assert.deepEqual(controller.getSnapshot(), {
+    records: [{ id: 'r1', action: 'tap' }], enabled: true, loading: false, error: '', clearing: false
+  })
+  assert.ok(changes.some((state) => state.loading === true), '请求开始时进入加载态')
+  assert.equal(changes.at(-1).loading, false)
+
+  // HTTP 错误：保留上一次读取成功的记录，并把错误暴露给界面
+  await controller.load()
+  assert.equal(controller.getSnapshot().records[0].id, 'r1', '读取失败不应清空旧记录')
+  assert.equal(controller.getSnapshot().error, '历史文件损坏')
+  assert.equal(controller.getSnapshot().loading, false)
+
+  // 下次成功可清空错误并更新 enabled
+  await controller.load()
+  assert.deepEqual(controller.getSnapshot(), {
+    records: [{ id: 'r2', action: 'swipe' }], enabled: false, loading: false, error: '', clearing: false
+  })
+  // 错误响应缺少 error 字段时给出带状态码的中文错误
+  step = 4
+  await controller.load()
+  assert.match(controller.getSnapshot().error, /历史读取失败（500）/)
+
+  // 连续两次 load：先发出的旧请求后返回，不得覆盖后发出的新结果
+  const slow = deferred()
+  const fast = deferred()
+  let raceCalls = 0
+  const racing = api.createHistoryController({
+    fetchImpl: () => {
+      raceCalls += 1
+      return raceCalls === 1 ? slow.promise : fast.promise
+    },
+    onChange: () => {}
+  })
+  const first = racing.load()
+  const second = racing.load()
+  assert.equal(raceCalls, 2)
+  assert.equal(racing.getSnapshot().loading, true)
+  fast.resolve(jsonResponse(200, { records: [{ id: 'new' }], enabled: true }))
+  await second
+  assert.equal(racing.getSnapshot().records[0].id, 'new')
+  assert.equal(racing.getSnapshot().loading, false)
+  slow.resolve(jsonResponse(200, { records: [{ id: 'old' }], enabled: true }))
+  await first
+  assert.equal(racing.getSnapshot().records[0].id, 'new', '旧响应不得覆盖新结果')
+  assert.equal(racing.getSnapshot().loading, false)
+})
+
+test('历史控制器：清除成功需 response.ok 且 JSON ok:true；各类失败保留记录并显示错误', async () => {
+  const api = getClientTest()
+  let mode = 'ok'
+  let cleared = false
+  const requests = []
+  const events = []
+  const controller = api.createHistoryController({
+    fetchImpl: async (url, init) => {
+      requests.push({ url, method: init?.method })
+      if (init?.method === 'DELETE') {
+        if (mode === 'httpFail') return jsonResponse(500, { ok: false, error: '磁盘只读' })
+        if (mode === 'httpFailNoBody') return jsonResponse(500, {})
+        if (mode === 'okFalse') return jsonResponse(200, { ok: false, cleared: false, error: '未写入' })
+        if (mode === 'missingOk') return jsonResponse(200, { cleared: true })
+        if (mode === 'badJson') return { ok: true, status: 200, json: async () => { throw new SyntaxError('bad json') } }
+        if (mode === 'network') throw new Error('network down')
+        cleared = true
+        return jsonResponse(200, { ok: true, cleared: true })
+      }
+      return jsonResponse(200, { records: cleared ? [] : [{ id: 'r1', action: 'tap' }, { id: 'r2', action: 'swipe' }], enabled: false })
+    },
+    onChange: (state) => events.push(state)
+  })
+  await controller.load()
+  assert.equal(controller.getSnapshot().records.length, 2)
+  assert.equal(controller.getSnapshot().enabled, false)
+
+  const failures = [
+    ['httpFail', '磁盘只读'],
+    ['httpFailNoBody', '清除历史失败（500）'],
+    ['okFalse', '未写入'],
+    ['missingOk', '清除历史失败：服务端未确认清除'],
+    ['badJson', '清除历史失败：服务端未确认清除'],
+    ['network', 'network down']
+  ]
+  for (const [caseMode, expectedError] of failures) {
+    mode = caseMode
+    const ok = await controller.clear()
+    assert.equal(ok, false, caseMode + ' 应返回 false')
+    const snapshot = controller.getSnapshot()
+    assert.equal(snapshot.records.length, 2, caseMode + ' 失败时必须保留现有记录')
+    assert.equal(snapshot.error, expectedError, caseMode + ' 应显示对应错误')
+    assert.equal(snapshot.clearing, false, caseMode + ' 结束后退出清除中状态')
+    assert.equal(snapshot.loading, false)
+    assert.equal(snapshot.enabled, false, caseMode + ' 不应丢失历史开关状态')
+  }
+  assert.ok(events.some((state) => state.clearing === true), '清除期间通知 clearing=true')
+
+  // 成功清除：DELETE /easy-control-phone/api/history，records 清空、error 清空、enabled 保留
+  mode = 'ok'
+  const before = events.length
+  assert.equal(await controller.clear(), true)
+  assert.deepEqual(requests.at(-1), { url: '/easy-control-phone/api/history', method: 'DELETE' })
+  assert.deepEqual(controller.getSnapshot(), { records: [], enabled: false, loading: false, error: '', clearing: false })
+  const after = events.slice(before)
+  assert.ok(after.some((state) => state.clearing === true), '清除开始进入 clearing 状态')
+  assert.deepEqual(after.at(-1), { records: [], enabled: false, loading: false, error: '', clearing: false })
+
+  // 清除后的轮询从服务器得到空列表并保持空状态
+  await controller.load()
+  assert.deepEqual(controller.getSnapshot().records, [])
+  assert.equal(controller.getSnapshot().error, '')
+})
+
+test('历史控制器：清除竞态——清除期间跳过轮询，成功前后在途旧 GET 均不写回旧列表', async () => {
+  const api = getClientTest()
+
+  // 场景 A：清除在途时，先发出的轮询 GET 返回旧列表；DELETE 成功后才返回的旧 GET 也返回旧列表
+  let getCalls = 0
+  let deleteCalls = 0
+  const firstPoll = deferred()
+  const secondPoll = deferred()
+  const deleteGate = deferred()
+  const events = []
+  const controller = api.createHistoryController({
+    fetchImpl: (url, init) => {
+      if (init?.method === 'DELETE') {
+        deleteCalls += 1
+        return deleteGate.promise
+      }
+      getCalls += 1
+      if (getCalls === 1) return Promise.resolve(jsonResponse(200, { records: [{ id: 'keep' }], enabled: true }))
+      if (getCalls === 2) return firstPoll.promise
+      if (getCalls === 3) return secondPoll.promise
+      return Promise.resolve(jsonResponse(200, { records: [], enabled: true }))
+    },
+    onChange: (state) => events.push(state)
+  })
+  await controller.load()
+  assert.deepEqual(controller.getSnapshot().records.map((record) => record.id), ['keep'])
+
+  const pollingA = controller.load() // 清除前的轮询 GET 挂起
+  const pollingB = controller.load() // 再发一次，成为清除前最新请求
+  assert.equal(getCalls, 3)
+  const clearingPromise = controller.clear()
+  assert.equal(deleteCalls, 1)
+  assert.equal(controller.getSnapshot().clearing, true)
+
+  // 清除期间的轮询直接跳过：不多发 GET、不覆盖 clearing 状态
+  await controller.load()
+  assert.equal(getCalls, 3, 'clearing 期间不发起新的 GET')
+  assert.equal(controller.getSnapshot().clearing, true)
+
+  // 在途旧 GET 返回旧记录：被丢弃；现有记录仍保留到 DELETE 真正成功
+  firstPoll.resolve(jsonResponse(200, { records: [{ id: 'stale-1' }], enabled: true }))
+  await pollingA
+  assert.deepEqual(controller.getSnapshot().records.map((record) => record.id), ['keep'], '清除在途时旧轮询响应不得覆盖当前列表')
+  assert.equal(controller.getSnapshot().clearing, true)
+
+  // DELETE 成功立即清空；此时旧 GET 还没来得及返回
+  deleteGate.resolve(jsonResponse(200, { ok: true, cleared: true }))
+  assert.equal(await clearingPromise, true)
+  assert.deepEqual(controller.getSnapshot(), { records: [], enabled: true, loading: false, error: '', clearing: false })
+  assert.equal(events.at(-1).records.length, 0)
+
+  // 清除成功后才返回的另一条旧 GET 同样不能把旧列表写回
+  secondPoll.resolve(jsonResponse(200, { records: [{ id: 'stale-2' }], enabled: true }))
+  await pollingB
+  assert.deepEqual(controller.getSnapshot().records, [], '清除成功后旧 GET 即使随后返回也不得写回')
+  assert.equal(controller.getSnapshot().error, '')
+  assert.equal(controller.getSnapshot().loading, false)
+
+  // 清除完成后的新轮询可正常写入服务端当前（空）结果
+  await controller.load()
+  assert.deepEqual(controller.getSnapshot().records, [])
+  assert.equal(getCalls, 4)
+})
+
+test('历史控制器：清除失败时保留记录、丢弃旧轮询且后续轮询可恢复；重复清除不重复发 DELETE', async () => {
+  const api = getClientTest()
+
+  // 场景 B：清除失败，在途旧 GET 不写回，后续轮询恢复更新
+  const stale = deferred()
+  let getCalls = 0
+  const failing = api.createHistoryController({
+    fetchImpl: (url, init) => {
+      if (init?.method === 'DELETE') return Promise.resolve(jsonResponse(500, { ok: false, error: '磁盘只读' }))
+      getCalls += 1
+      if (getCalls === 1) return Promise.resolve(jsonResponse(200, { records: [{ id: 'keep' }], enabled: true }))
+      if (getCalls === 2) return stale.promise
+      return Promise.resolve(jsonResponse(200, { records: [{ id: 'latest' }], enabled: true }))
+    },
+    onChange: () => {}
+  })
+  await failing.load()
+  const oldPoll = failing.load()
+  assert.equal(await failing.clear(), false)
+  assert.deepEqual(failing.getSnapshot().records.map((record) => record.id), ['keep'])
+  assert.equal(failing.getSnapshot().error, '磁盘只读')
+  stale.resolve(jsonResponse(200, { records: [{ id: 'stale' }], enabled: true }))
+  await oldPoll
+  assert.deepEqual(failing.getSnapshot().records.map((record) => record.id), ['keep'], '清除失败后旧轮询也不得覆盖')
+  assert.equal(failing.getSnapshot().error, '磁盘只读')
+  assert.equal(failing.getSnapshot().loading, false)
+  await failing.load()
+  assert.deepEqual(failing.getSnapshot().records.map((record) => record.id), ['latest'], '下一次轮询正常恢复')
+  assert.equal(failing.getSnapshot().error, '')
+
+  // 场景 C：清除在途时重复调用不重复发 DELETE，完成后只清一次
+  let deleteCalls = 0
+  const deleteGate = deferred()
+  const retrying = api.createHistoryController({
+    fetchImpl: (url, init) => {
+      if (init?.method === 'DELETE') {
+        deleteCalls += 1
+        return deleteGate.promise
+      }
+      return Promise.resolve(jsonResponse(200, { records: [{ id: 'keep' }], enabled: true }))
+    },
+    onChange: () => {}
+  })
+  await retrying.load()
+  const firstClear = retrying.clear()
+  const secondResult = await retrying.clear()
+  assert.equal(secondResult, false, '清除在途时第二次 clear 应直接返回 false')
+  assert.equal(deleteCalls, 1, '清除在途时不得重复发送 DELETE')
+  deleteGate.resolve(jsonResponse(200, { ok: true, cleared: true }))
+  assert.equal(await firstClear, true)
+  assert.deepEqual(retrying.getSnapshot().records, [])
+
+  // 场景 D：第一次 DELETE 失败后可重试成功
+  let attempts = 0
+  const flaky = api.createHistoryController({
+    fetchImpl: async (url, init) => {
+      if (init?.method === 'DELETE') {
+        attempts += 1
+        if (attempts === 1) return jsonResponse(500, { error: '临时失败' })
+        return jsonResponse(200, { ok: true, cleared: true })
+      }
+      return jsonResponse(200, { records: [{ id: 'keep' }], enabled: true })
+    },
+    onChange: () => {}
+  })
+  await flaky.load()
+  assert.equal(await flaky.clear(), false)
+  assert.equal(flaky.getSnapshot().records.length, 1)
+  assert.equal(flaky.getSnapshot().error, '临时失败')
+  assert.equal(await flaky.clear(), true)
+  assert.equal(attempts, 2)
+  assert.deepEqual(flaky.getSnapshot(), { records: [], enabled: true, loading: false, error: '', clearing: false })
+})
+
+test('历史面板源码：拖拽手柄、指针事件与清理、键盘可访问性与持久化接线', () => {
+  const css = extractCss()
+  assert.match(source, /role: 'separator'/)
+  assert.match(source, /'aria-orientation': 'horizontal'/)
+  assert.match(source, /'aria-valuemin': HISTORY_HEIGHT_MIN/)
+  assert.match(source, /'aria-valuemax': historyMaxHeight/)
+  assert.match(source, /'aria-valuenow': effectiveHeight/)
+  assert.match(source, /'aria-valuetext':/)
+  assert.match(source, /tabIndex: 0/)
+  assert.match(source, /onPointerDown: handleGripPointerDown/)
+  assert.match(source, /onKeyDown: handleGripKeyDown/)
+  assert.match(source, /onDoubleClick: \(\) => toggleCollapsed\(\)/)
+  assert.match(source, /'aria-label': '调整操作历史高度'/)
+  // 指针捕获 + window 级 move/up/cancel 监听 + 卸载清理
+  assert.match(source, /target\?\.setPointerCapture\?\.\(pointerId\)/)
+  assert.match(source, /target\?\.releasePointerCapture\?\.\(pointerId\)/)
+  assert.match(source, /window\.addEventListener\?\.\('pointermove', move, \{ passive: false \}\)/)
+  assert.match(source, /window\.addEventListener\?\.\('pointerup', finish\)/)
+  assert.match(source, /window\.addEventListener\?\.\('pointercancel', cancel\)/)
+  assert.match(source, /window\.removeEventListener\?\.\('pointermove', move\)/)
+  assert.match(source, /window\.removeEventListener\?\.\('pointerup', finish\)/)
+  assert.match(source, /window\.removeEventListener\?\.\('pointercancel', cancel\)/)
+  assert.match(source, /stopHistoryDragRef\.current\?\.\(\)/, '卸载或重新拖动前应清理旧监听')
+  assert.match(source, /document\.body\.style\.userSelect = 'none'/, '拖动期间禁止选中文本')
+  assert.match(source, /document\.body\.style\.userSelect = previousUserSelect/, '拖动结束/卸载恢复文本选择')
+  assert.match(source, /applyHistoryPanel\(\{ height: next, collapsed: false \}, false\)/, '拖动中实时更新高度但不逐帧写存储')
+  assert.match(source, /applyHistoryPanel\(\{ height: next, collapsed: false \}\)/, '拖动结束持久化高度')
+  assert.match(source, /applyHistoryPanel\(\{ height: startHeight, collapsed: false \}\)/, 'pointercancel 恢复起始高度')
+  assert.match(source, /event\.button !== undefined && event\.button !== 0 && event\.pointerType !== 'touch'/, '忽略右键/中键但支持触屏')
+  // 键盘步进与 Home/End/Enter 折叠
+  assert.match(source, /stepHistoryHeight\(heightRef\.current, key, maxHeightRef\.current\)/)
+  assert.match(source, /key === 'ArrowUp' \|\| key === 'ArrowDown'/)
+  // 组件挂载从 localStorage 读、变化时写
+  assert.match(source, /const \[historyPanel, setHistoryPanel\] = useState\(loadHistoryPanelState\)/)
+  assert.match(source, /if \(persist\) saveHistoryPanelState\(next\)/)
+  assert.match(source, /const HISTORY_PANEL_KEY = 'easy-control-phone:history-panel:v1'/)
+  // 样式：拖拽手柄视觉与滚动列表
+  assert.match(css, /\.dpm-history__grip \{[^}]*cursor: row-resize;[^}]*touch-action: none;[^}]*user-select: none;[^}]*\}/)
+  assert.match(css, /\.dpm-history__grip::before \{[^}]*height: 4px; border-radius: 999px; background: rgba\(127,127,127,\.45\)/)
+  assert.match(css, /\.dpm-history__grip:hover::before, \.dpm-history__grip:focus-visible::before, \.dpm-history--dragging \.dpm-history__grip::before \{[^}]*background: var\(--dsw-alias-brand-primary/)
+  assert.match(css, /\.dpm-history__grip:focus-visible \{[^}]*outline:/)
+  assert.match(css, /\.dpm-history__list \{[^}]*min-height: 0;[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;[^}]*\}/)
+  assert.ok(!/\.dpm-history__list \{[^}]*max-height:\s*260px/.test(css), '列表高度由拖拽状态控制，不再固定 260px')
+  assert.match(source, /className: 'dpm-history__list', style: \{ height: `\$\{effectiveHeight\}px` \}/)
+  // 面板可视高度约束与 aria 数值一致
+  assert.match(source, /historyHeightBounds\(panelHeight\)\.max/)
+  assert.match(source, /const effectiveHeight = clampHistoryHeight\(historyPanel\.height, historyMaxHeight\)/)
+  assert.match(source, /if \(panel && typeof ResizeObserver !== 'undefined'\)/)
+})
+
+test('历史面板源码：折叠到底部、计数与筛选保留、内联二次确认清除及状态接线', () => {
+  const css = extractCss()
+  // 折叠按钮与标题栏
+  assert.match(source, /'data-testid': 'history-toggle'/)
+  assert.match(source, /'aria-expanded': !collapsed/)
+  assert.match(source, /'aria-label': toggleLabel/)
+  assert.match(source, /const toggleLabel = collapsed \? '展开操作历史' : '折叠操作历史'/)
+  assert.match(source, /'data-collapsed': collapsed \? 'true' : 'false'/)
+  assert.match(source, /'data-testid': 'phone-history'/)
+  assert.match(source, /'aria-label': '操作历史'/)
+  assert.match(source, /'data-action': record\.action/)
+  assert.match(source, /'data-device-id': record\.device\?\.deviceId \|\| ''/)
+  assert.match(source, /const titleText = `操作历史（\$\{list\.length\}/)
+  assert.match(source, /toggleCollapsed\(\)/, '手柄双击/键盘/按钮都复用折叠切换')
+  // 折叠态只保留标题栏（筛选/空态/列表不占空间），错误与确认反馈仍可显示
+  assert.match(css, /\.dpm-history--collapsed \{ gap: 4px; padding-top: 6px; \}/)
+  assert.match(css, /\.dpm-history--collapsed \.dpm-history__filters, \.dpm-history--collapsed \.dpm-history__list, \.dpm-history--collapsed \.dpm-history__empty \{ display: none; \}/)
+  assert.match(css, /\.dpm-history--dragging \{ user-select: none; -webkit-user-select: none; \}/)
+  assert.match(source, /!collapsed \? h\('div', \{\s*key: 'grip'/, '折叠时卸载拖拽手柄，不额外占行')
+  // 清除按钮与内联二次确认（不使用原生 confirm）
+  assert.match(source, /'data-testid': 'history-clear'/)
+  assert.match(source, /'data-testid': 'history-clear-confirm-row'/)
+  assert.match(source, /'data-testid': 'history-clear-confirm'/)
+  assert.match(source, /'data-testid': 'history-clear-cancel'/)
+  assert.match(source, /'aria-label': '确认清除操作历史'/)
+  assert.match(source, /'aria-label': '取消清除操作历史'/)
+  assert.match(source, /确认清除全部 \$\{safeRecords\.length\} 条操作历史？此操作不可撤销/)
+  assert.match(source, /onClick: \(\) => setClearConfirming\(\(prev\) => !prev\)/, '首次点击只切换确认态')
+  assert.match(source, /onClick: confirmClear/, '确认按钮才调用清除')
+  assert.match(source, /const confirmClear = async \(\) => \{\s*if \(clearing\) return/)
+  assert.match(source, /disabled: clearing \|\| safeRecords\.length === 0/, '无记录或正在清除时禁用清除按钮')
+  assert.match(source, /disabled: loading \|\| clearing/, '清除期间禁用刷新')
+  assert.ok(!/window\.confirm\s*\(/.test(source), '不得使用 window.confirm')
+  assert.ok(!/(?:^|[^\w.])confirm\s*\(/.test(source), '不得调用浏览器原生 confirm()')
+  // 与清除状态/控制器/轮询的接线
+  assert.match(source, /const \[historyClearing, setHistoryClearing\] = useState\(false\)/)
+  assert.match(source, /if \(historyClientRef\.current === null\) \{\s*historyClientRef\.current = createHistoryController\(\{/)
+  assert.match(source, /setHistoryRecords\(next\.records\)/)
+  assert.match(source, /setHistoryEnabled\(next\.enabled\)/)
+  assert.match(source, /setHistoryLoading\(next\.loading\)/)
+  assert.match(source, /setHistoryError\(next\.error\)/)
+  assert.match(source, /setHistoryClearing\(next\.clearing\)/)
+  assert.match(source, /const loadHistory = historyClientRef\.current\.load/)
+  assert.match(source, /const clearHistory = historyClientRef\.current\.clear/)
+  assert.match(source, /enabled: historyEnabled,\s*\n\s*onRefresh: loadHistory,\s*\n\s*clearing: historyClearing,\s*\n\s*onClear: clearHistory/)
+  assert.match(source, /void loadHistory\(\)/)
+  assert.match(source, /setInterval\(\(\) => \{ void loadHistory\(\) \}, 5000\)/)
+  // 控制器实现：DELETE 接口、响应校验、成功清空/失败保留
+  assert.match(source, /await doFetch\(\`\$\{BASE\}\/history\`, \{ method: 'DELETE', cache: 'no-store' \}\)/)
+  assert.ok(source.includes("if (!response.ok) throw new Error(data?.error ?? `清除历史失败（${response.status}）`)"))
+  assert.match(source, /if \(data\?\.ok !== true\) throw new Error\(data\?\.error \?\? '清除历史失败：服务端未确认清除'\)/)
+  assert.match(source, /state = \{ \.\.\.state, records: \[\], error: '', loading: false, clearing: false \}/)
+  assert.match(source, /if \(clearing\) return false/)
+  assert.match(source, /clearing = true\s*\n\s*seq \+= 1\s*\n\s*patch\(\{ clearing: true, error: '' \}\)/)
+  assert.match(source, /if \(clearing\) return\s*\n\s*const requestSeq = \+\+seq/, '清除期间跳过轮询 GET')
+  assert.match(source, /if \(clearing \|\| requestSeq !== seq\) return/, '旧 GET 响应被丢弃')
+  // 筛选条件由 PhonePanel 保留：清除只清记录，不重置 filter
+  assert.match(source, /onFilter: \(next\) => setHistoryFilter\(\(prev\) => \(\{ \.\.\.prev, \.\.\.next \}\)\)/)
+  assert.match(source, /暂无匹配的操作历史/)
+  assert.match(source, /正在读取操作历史/)
+})
+
+test('预设工具栏源码：Android/iOS 按钮全部保留且顺序不变，配对/手填地址表单独立于按钮流', () => {
+  const android = source.match(/const TOOL_GROUPS = \[[\s\S]*?\n    \]/)
+  const ios = source.match(/const IOS_TOOL_GROUPS = \[[\s\S]*?\n    \]/)
+  assert.ok(android && ios, '应保留 TOOL_GROUPS 与 IOS_TOOL_GROUPS 定义')
+  const androidFragments = [
+    "['返回', { kind: 'back' }]", "['Home', { kind: 'key', keycode: 3 }]", "['任务', { kind: 'key', keycode: 187 }]",
+    "['音量-', { kind: 'key', keycode: 25 }]", "['音量+', { kind: 'key', keycode: 24 }]",
+    "['电源', { kind: 'power' }]", "['旋转', { kind: 'rotate' }]", "['通知', { kind: 'notifications' }]",
+    "['全屏', { kind: 'fullscreen' }]"
+  ]
+  const ordered = (fragments, text, platform) => {
+    let from = 0
+    for (const fragment of fragments) {
+      const at = text.indexOf(fragment, from)
+      assert.ok(at >= 0, platform + '工具栏缺少按钮定义或顺序错误：' + fragment)
+      from = at + fragment.length
+    }
+  }
+  ordered(androidFragments, android[0], '安卓')
+  const iosFragments = [
+    "['Home', { kind: 'home' }]", "['任务', { kind: 'app-switcher' }]",
+    "['音量-', { kind: 'volume-down' }]", "['音量+', { kind: 'volume-up' }]",
+    "['电源', { kind: 'power' }]", "['旋转', { kind: 'rotate' }]", "['通知', { kind: 'notifications' }]",
+    "['控制', { kind: 'control-center' }]", "['全屏', { kind: 'fullscreen' }]"
+  ]
+  ordered(iosFragments, ios[0], 'iOS')
+  // 按钮渲染辅助的业务逻辑、title/aria/onClick/文字与 iOS 旋转动态文案保持
+  assert.match(source, /title: displayLabel/)
+  assert.match(source, /const displayLabel = activePlatform === 'ios' && message\.kind === 'rotate'\s+\? \(Math\.abs\(activeRotation % 180\) === 90 \? '切竖屏' : '切横屏'\)/)
+  assert.match(source, /disabled: !activeRunning \|\| \(activePlatform === 'ios' && iosToolBusy && \['app-switcher', 'rotate'\]\.includes\(message\.kind\)\)/)
+  assert.match(source, /onClick: \(\) => sendActive\(message\)/)
+  assert.match(source, /h\('span', \{ key: 'text' \}, displayLabel\)/)
+  assert.match(source, /iconName \? h\(ToolIcon, \{ key: 'icon', name: iconName, size: 12 \}\) : null/)
+  // 连接管理按钮与禁用/提示保留
+  assert.ok(source.includes("h('span', { key: 'text' }, '转无线')"))
+  assert.ok(source.includes("h('span', { key: 'text' }, '配对')"))
+  assert.ok(source.includes("h('span', { key: 'text' }, '手填地址')"))
+  assert.ok(source.includes("h('span', { key: 'text' }, '断开连接')"))
+  assert.ok(source.includes("disabled: (!activeRunning && !serial) || String(activeSession?.serial || serial).includes(':') || Boolean(busy)"))
+  assert.ok(source.includes("disabled: Boolean(busy) || !wirelessAddress"))
+  assert.ok(source.includes("title: wirelessPlatform === 'ios' ? '停止这台 iPhone 的无线投屏或取消重连，保留配对' : '断开电脑与这台无线设备之间的通道，不影响其他设备'"))
+  assert.ok(source.includes("const [pairAddress, setPairAddress] = useState('')") && source.includes("const [pairConnect, setPairConnect] = useState('')") && source.includes("const [iosAddress, setIosAddress] = useState('')"))
+  // 分组 DOM 与平台类保留，供按钮流展平与无障碍标签使用
+  assert.ok(source.includes("className: `dpm-tools dpm-tools--${activePlatform}`"))
+  assert.match(source, /className: 'dpm-nav-bar', role: 'group', 'aria-label': '导航按键'/)
+  assert.match(source, /className: 'dpm-tools__row dpm-tools__row--media'/)
+  assert.match(source, /className: 'dpm-tools__group dpm-tools__group--volume'/)
+  assert.match(source, /className: 'dpm-tools__group dpm-tools__group--view'/)
+  assert.match(source, /className: 'dpm-tools__row dpm-tools__group dpm-tools__group--system'/)
+  assert.match(source, /className: 'dpm-wire', role: 'group', 'aria-label': '连接管理'/)
+  // 新结构：导航/快捷系统/连接管理三块按钮统一包在 dpm-toolbar 流内；配对与手填地址表单在其外、按原顺序独立成块
+  assert.match(source, /h\('div', \{ key: 'dock', className: 'dpm-dock' \}, \[/)
+  const toolbarIndex = source.indexOf("key: 'toolbar', className: 'dpm-toolbar'")
+  const addressFormIndex = source.indexOf("key: 'ios-address-form'")
+  const pairFormIndex = source.indexOf("key: 'pair', className: 'dpm-pair'")
+  assert.ok(toolbarIndex > 0, 'dpm-dock 内应有 dpm-toolbar 按钮流容器')
+  assert.ok(addressFormIndex > toolbarIndex && pairFormIndex > addressFormIndex, '手填地址与配对表单应位于按钮流之后的独立整行块')
+  const toolbarBlock = source.slice(toolbarIndex, addressFormIndex)
+  assert.ok(toolbarBlock.includes("key: 'nav'") && toolbarBlock.includes("key: 'tools'") && toolbarBlock.includes("key: 'wire'"), '按钮流应同时包含导航、工具系统与连接管理')
+  assert.ok(!toolbarBlock.includes('dpm-pair'), '配对/手填地址表单不得被包进按钮流容器')
+  // 配对与手填地址表单内部控件保持可用
+  for (const fragment of [
+    "placeholder: '配对地址：192.168.1.5:37123'", "placeholder: '6 位配对码'",
+    "placeholder: '连接地址：192.168.1.5:41234'", 'onClick: pairDevice', 'onClick: closePairing', 'onClick: connectPairAddress',
+    "placeholder: 'iPhone 当前的 IP 地址'", "'aria-label': 'iPhone 无线 IP 地址'",
+    'onSubmit: (event) => {', 'manualAddress: iosAddress.trim()'
+  ]) assert.ok(source.includes(fragment), '配对/手填地址表单缺少原有控件或提交逻辑：' + fragment)
+})
+
+test('预设工具栏样式：紧凑按内容定宽按钮流自动换行，按钮尺寸与伸展有上限且不隐藏', () => {
+  const css = extractCss()
+  assert.match(css, /\.dpm-dock \{ display: flex; flex-direction: column; gap: 8px; flex: none; padding-top: 2px; min-width: 0; \}/)
+  // 工具栏是唯一可换行的 flex 按钮流，旧的固定三列/等宽拉伸网格和窄屏隐藏规则全部移除
+  assert.match(css, /\.dpm-toolbar \{ display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 5px 3px; min-width: 0; flex: none; \}/)
+  assert.ok(!source.includes('dpm-tools__sep'), '不再使用隐藏 separator 布局')
+  assert.ok(!css.includes('@media (max-width: 360px)'), '不依赖视口媒体查询隐藏/重排按钮')
+  assert.ok(!/\.dpm-(?:nav-bar|tools|tools__row|tools__group|wire)[^{]*\{[^}]*grid-template-columns/.test(css), '工具栏不再使用固定列网格')
+  assert.ok(!/\.dpm-(?:nav-bar|tools|tools__row|tools__group|wire)[^{]*\{[^}]*display:\s*grid/.test(css), '工具栏组不再生成 grid 大块')
+  assert.ok(!/\.dpm-btn[^{]*\{[^}]*display:\s*none/.test(css), '任何按钮都不在窄屏隐藏')
+  assert.ok(!/\.dpm-btn[^{]*\{[^}]*visibility:\s*hidden/.test(css), '任何按钮都不通过 visibility 隐藏')
+  // 组容器用 display: contents 展平，让全部按钮进入同一 flex 流并按顺序自然换行
+  assert.match(css, /\.dpm-nav-bar, \.dpm-tools, \.dpm-tools__row, \.dpm-tools__group, \.dpm-wire \{ display: contents; \}/)
+  assert.ok(!/\.dpm-nav-bar \.dpm-btn \{[^}]*width: 100%/.test(css), '导航按钮不再拉满整行等分')
+  assert.ok(!/\.dpm-tools \.dpm-btn \{[^}]*width: 100%/.test(css), '工具按钮不再拉满整列')
+  assert.ok(!/\.dpm-wire \.dpm-btn \{[^}]*width: 100%/.test(css), '连接按钮不再拉满整行')
+  // 按钮：自然内容宽 + 适度伸展，但高度与最大宽度受控，min-width 防压缩裁切
+  const toolbarButton = css.match(/\.dpm-toolbar \.dpm-btn \{([^}]*)\}/)
+  assert.ok(toolbarButton, '应定义工具栏按钮尺寸规则')
+  const rule = toolbarButton[1]
+  assert.match(rule, /flex: 1 1 auto;/, '按钮可按内容宽为主并在行内适度分配余宽')
+  assert.match(rule, /min-width: max-content;/, '按钮不得被压缩到裁切图标或文字')
+  const maxWidth = /max-width:\s*(\d+)px;/.exec(rule)
+  assert.ok(maxWidth && Number(maxWidth[1]) >= 72 && Number(maxWidth[1]) <= 128, '按钮应有合理的最大宽度上限，避免被拉成巨型')
+  const height = /height:\s*(\d+)px;/.exec(rule)
+  assert.ok(height && Number(height[1]) >= 28 && Number(height[1]) <= 32, '按钮高度应保持在 28-32px 紧凑区间')
+  assert.match(rule, /padding: 0 4px;/, '按钮水平内边距应紧凑且让两平台长标签在宽档一行放下')
+  assert.match(rule, /gap: 3px;/, '按钮内图标与文字间距保持紧凑可读')
+  assert.match(rule, /box-sizing: border-box;/)
+  assert.match(css, /\.dpm-toolbar \.dpm-wire \.dpm-btn \{ font-size: 11px; \}/, '连接管理长文案按钮保持较小字号以降低行宽')
+  // 基础按钮单行不换行文字，避免文字裁切
+  const baseButton = css.match(/\.dpm-btn \{([^}]*)\}/)
+  assert.ok(baseButton, '基础按钮规则应保留')
+  assert.match(baseButton[1], /white-space: nowrap;/)
+  // 组间视觉分隔：每组末按钮留额外 5px 右间距（组内 3px、组间 8px），零散末行按钮受 max-width 限制
+  assert.match(css, /\.dpm-nav-bar > \.dpm-btn:last-child,[^}]*\.dpm-tools__group--system > \.dpm-btn:last-child \{ margin-right: 5px; \}/)
+  // 连接管理是最后一组，末按钮右侧没有后续按钮，不再附加无视觉作用的额外间距
+  assert.ok(!/\.dpm-wire > \.dpm-btn:last-child[^{]*\{[^}]*margin-right/.test(css), '连接管理末按钮不应再占用无视觉作用的组尾间距')
+  // 配对/手填地址表单保持独立整行块样式（纵向表单，不参与工具栏 flex 流）
+  assert.match(css, /\.dpm-pair \{ display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; border: 0\.5px solid var\(--dsw-alias-border-l2, rgba\(127,127,127,\.2\)\); background: rgba\(127,127,127,\.04\); \}/)
+})

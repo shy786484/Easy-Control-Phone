@@ -10,9 +10,9 @@ import { parseCliArgs, runCli } from '../lib/phone/cli.js'
 import { standaloneSettingsFromEnv } from '../lib/phone/runtime.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const skillScript = join(root, 'skills', 'easycast-phone', 'scripts', 'easycast.mjs')
+const skillScript = join(root, 'skills', 'easy-control-phone', 'scripts', 'easy-control-phone.mjs')
 
-test('skill provider 注册 easycast-phone，并返回完整上下文与资源目录', async () => {
+test('skill provider 注册 easy-control-phone，并返回完整上下文与资源目录', async () => {
   let provider = null
   const skills = { registerProvider: (factory) => { provider = factory({}); return () => { provider = null } } }
   const dispose = registerSkillProvider(skills)
@@ -20,15 +20,15 @@ test('skill provider 注册 easycast-phone，并返回完整上下文与资源�
   const candidates = await provider.list({})
   assert.equal(candidates.length, 1)
   const candidate = candidates[0]
-  assert.equal(candidate.name, 'easycast-phone')
+  assert.equal(candidate.name, 'easy-control-phone')
   assert.match(candidate.description, /操作已连接的 Android 手机或 iPhone/)
   assert.match(candidate.description, /操作手机|控制手机|点手机屏幕/)
   assert.equal(candidate.invocation.modelInvocable, true)
   assert.equal(candidate.invocation.userInvocable, true)
-  assert.equal(candidate.provider, 'dsh-adb-easycast')
-  assert.ok(candidate.locator.endsWith(join('skills', 'easycast-phone')))
+  assert.equal(candidate.provider, 'easy-control-phone')
+  assert.ok(candidate.locator.endsWith(join('skills', 'easy-control-phone')))
   const loaded = await provider.get(candidate, {})
-  assert.equal(loaded.name, 'easycast-phone')
+  assert.equal(loaded.name, 'easy-control-phone')
   assert.equal(loaded.resourceBase.kind, 'directory')
   assert.equal(loaded.resourceBase.path, candidate.locator)
   for (const phrase of ['何时使用', '何时不要使用', '调用方式', '可用动作与参数', '调用示例', '环境与安全边界']) {
@@ -38,7 +38,7 @@ test('skill provider 注册 easycast-phone，并返回完整上下文与资源�
     assert.ok(loaded.content.includes(action), `SKILL.md 缺少动作：${action}`)
   }
   assert.match(loaded.content, /不要绕过锁屏凭据/)
-  assert.match(loaded.content, /node <资源目录>\/scripts\/easycast\.mjs/)
+  assert.match(loaded.content, /node <资源目录>\/scripts\/easy-control-phone\.mjs/)
   dispose()
   assert.equal(provider, null)
 })
@@ -97,14 +97,14 @@ test('skill 自带 CLI 脚本可独立运行 --help', () => {
   assert.match(result.stdout, /get-device-state/)
 })
 
-test('standaloneSettingsFromEnv 映射 ADB_PATH / EASYCAST_ALLOWED_PATHS / EASYCAST_OUTPUT_DIR', () => {
+test('standaloneSettingsFromEnv 映射 EASY_CONTROL_PHONE_ALLOWED_PATHS / EASY_CONTROL_PHONE_OUTPUT_DIR 且忽略 ADB_PATH', () => {
   const defaults = standaloneSettingsFromEnv({})
-  assert.equal(defaults.adbPath, '')
+  assert.equal('adbPath' in defaults, false)
   assert.deepEqual(defaults.allowedPaths, [])
   assert.equal(defaults.outputDir, '')
   assert.equal(defaults.mode, 'auto')
-  const custom = standaloneSettingsFromEnv({ ADB_PATH: ' C:/adb.exe ', EASYCAST_ALLOWED_PATHS: '/allowed/one;/allowed/two', EASYCAST_OUTPUT_DIR: ' /out/root ' })
-  assert.equal(custom.adbPath, 'C:/adb.exe')
+  const custom = standaloneSettingsFromEnv({ ADB_PATH: ' C:/adb.exe ', EASY_CONTROL_PHONE_ALLOWED_PATHS: '/allowed/one;/allowed/two', EASY_CONTROL_PHONE_OUTPUT_DIR: ' /out/root ' })
+  assert.equal('adbPath' in custom, false, 'ADB_PATH 不应再进入运行配置')
   assert.deepEqual(custom.allowedPaths, ['/allowed/one', '/allowed/two'])
   assert.equal(custom.outputDir, '/out/root')
 })

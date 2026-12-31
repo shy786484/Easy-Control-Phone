@@ -1,5 +1,5 @@
-// 下载 Android 工具链：platform-tools（adb）与 scrcpy-server。
-// 走 NODE_USE_ENV_PROXY 让 node 的 fetch 使用系统代理；工具链不进 git。
+// 校验随包内置 adb（不再下载 platform-tools），并按需拉取 scrcpy-server。
+// 走 NODE_USE_ENV_PROXY 让 node 的 fetch 使用系统代理；scrcpy-server 不进 git。
 import { mkdir, stat, rename } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
 import { Readable } from 'node:stream'
@@ -32,7 +32,7 @@ async function download(url, target) {
 
 await mkdir(tools, { recursive: true })
 
-// 与宿主运行时共用同一份下载与解压逻辑。
+// 内置 adb 随包提供，这里只核验存在且可执行；缺失时明确失败并提示重装插件。
 console.log(`adb: ${await ensurePlatformTools()}`)
 
 await download(

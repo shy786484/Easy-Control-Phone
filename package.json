@@ -1,7 +1,7 @@
 {
-  "name": "dsh-adb-easycast",
-  "version": "0.7.0",
-  "description": "dsh-adb-easycast：DSH 多设备投屏与控制插件，支持 Android / iPhone 投屏（含安卓原画档位）、easycast-phone 手机操作 skill、操作时自动打开侧栏并投屏、操作历史，以及可调整并持久化的投屏窗口。",
+  "name": "easy-control-phone",
+  "version": "0.8.1",
+  "description": "易控（Easy-Control-Phone）：DSH 多设备手机投屏、控制与操作插件，支持 Android / iPhone 投屏、手机操作 skill、操作时自动打开侧栏并投屏、操作历史，以及可调整并持久化的投屏窗口。",
   "type": "module",
   "license": "MIT",
   "author": "liyuhan7",
@@ -9,7 +9,8 @@
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
-    "dsh-adb-easycast",
+    "easy-control-phone",
+    "易控",
     "adb",
     "android",
     "ios",
@@ -24,15 +25,16 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shy786484/dsh-adb-easycast.git"
+    "url": "git+https://github.com/shy786484/Easy-Control-Phone.git"
   },
-  "homepage": "https://github.com/shy786484/dsh-adb-easycast#readme",
+  "homepage": "https://github.com/shy786484/Easy-Control-Phone#readme",
   "bugs": {
-    "url": "https://github.com/shy786484/dsh-adb-easycast/issues"
+    "url": "https://github.com/shy786484/Easy-Control-Phone/issues"
   },
+  "icon": "docs/icon.png",
   "main": "lib/index.js",
   "bin": {
-    "easycast": "skills/easycast-phone/scripts/easycast.mjs"
+    "easy-control-phone": "skills/easy-control-phone/scripts/easy-control-phone.mjs"
   },
   "exports": {
     ".": {
@@ -41,6 +43,8 @@
     "./client": {
       "default": "./lib/client.bundle.js"
     },
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./docs/icon.png",
     "./package.json": "./package.json"
   },
   "files": [
@@ -49,10 +53,12 @@
     "bridge",
     "!bridge/__pycache__",
     "tools/scrcpy-server.jar",
+    "tools/platform-tools",
     "scripts/build-client.mjs",
     "scripts/fetch-tools.mjs",
     "scripts/build-ios-runtime.mjs",
     "cordis.patch.yml",
+    "locale",
     "docs",
     "screenshots.json",
     "CHANGELOG.md",
@@ -63,20 +69,20 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.2.0-rc.1 <0.5.0-0"
   },
   "scripts": {
     "build": "node scripts/build-client.mjs",
     "build:check": "node scripts/build-client.mjs --check",
-    "check": "node --check lib/index.js && node --check lib/core/frames.js && node --check lib/core/http.js && node --check lib/core/session-hub.js && node --check lib/core/zip.js && node --check lib/providers/device-errors.js && node --check lib/providers/android/index.js && node --check lib/providers/android/control.js && node --check lib/providers/android/direct-session.js && node --check lib/providers/android/direct-worker.js && node --check lib/providers/android/device-tools.js && node --check lib/providers/ios/index.js && node --check lib/providers/ios/keymap.js && node --check lib/providers/ios/runtime.js && node --check lib/providers/ios/session.js && node --check lib/providers/ios/device-tools.js && node --check lib/session.js && node --check lib/adb.js && node --check lib/protocol.js && node --check lib/audio-worklet.js && node --check lib/engine.js && node --check lib/engine-worker.js && node --check lib/phone/actions.js && node --check lib/phone/runtime.js && node --check lib/phone/cli.js && node --check lib/skill-provider.js && node --check skills/easycast-phone/scripts/easycast.mjs && npm run build:check",
+    "check": "node --check lib/index.js && node --check lib/core/frames.js && node --check lib/core/http.js && node --check lib/core/session-hub.js && node --check lib/core/zip.js && node --check lib/providers/device-errors.js && node --check lib/providers/android/index.js && node --check lib/providers/android/control.js && node --check lib/providers/android/direct-session.js && node --check lib/providers/android/direct-worker.js && node --check lib/providers/android/device-tools.js && node --check lib/providers/ios/index.js && node --check lib/providers/ios/keymap.js && node --check lib/providers/ios/runtime.js && node --check lib/providers/ios/session.js && node --check lib/providers/ios/device-tools.js && node --check lib/session.js && node --check lib/adb.js && node --check lib/protocol.js && node --check lib/audio-worklet.js && node --check lib/engine.js && node --check lib/engine-worker.js && node --check lib/phone/actions.js && node --check lib/phone/history.js && node --check lib/phone/adb-command.js && node --check lib/phone/adb-audit.js && node --check lib/phone/runtime.js && node --check lib/phone/cli.js && node --check lib/skill-provider.js && node --check skills/easy-control-phone/scripts/easy-control-phone.mjs && npm run build:check",
     "fetch:tools": "node scripts/fetch-tools.mjs",
     "build:ios-runtime": "node scripts/build-ios-runtime.mjs",
-    "test": "node scripts/ios-presenter.test.mjs && node scripts/ios-video.test.mjs && node scripts/ios-audio.test.mjs && node scripts/ios-wireless-host.test.mjs && node scripts/wireless-disconnect.test.mjs && node scripts/ios-runtime.test.mjs && node scripts/android-direct.test.mjs && node scripts/android-crop.test.mjs && node scripts/quality-original.test.mjs && node scripts/phone-actions.test.mjs && node scripts/skill-package.test.mjs && node scripts/host-plugin.test.mjs && node scripts/history-autoopen.test.mjs && node scripts/clear-reverse.test.mjs",
+    "test": "node scripts/ios-presenter.test.mjs && node scripts/ios-video.test.mjs && node scripts/ios-audio.test.mjs && node scripts/ios-wireless-host.test.mjs && node scripts/wireless-disconnect.test.mjs && node scripts/ios-runtime.test.mjs && node scripts/android-direct.test.mjs && node scripts/android-crop.test.mjs && node scripts/quality-original.test.mjs && node scripts/phone-actions.test.mjs && node scripts/skill-package.test.mjs && node scripts/host-plugin.test.mjs && node scripts/history-autoopen.test.mjs && node scripts/clear-reverse.test.mjs && node scripts/adb-bundled.test.mjs && node scripts/history-coverage.test.mjs && node scripts/history-client.test.mjs && node scripts/history-clear.test.mjs && node scripts/history-ui.test.mjs && node scripts/plugin-config-slot.test.mjs && node scripts/identity.test.mjs",
     "prepublishOnly": "npm run check && npm test"
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
+      "dsh": ">=0.2.0-rc.1 <0.5.0-0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
