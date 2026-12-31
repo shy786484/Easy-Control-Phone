@@ -50,8 +50,8 @@ Both pipelines share the sidebar session and media layers. Collapsing the sideba
 ### 1. Install the plugin
 
 ```bash
-# Install the current 0.8.0 from this repository (no dedicated release tag yet)
-dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone"
+# Install v0.8.1 from the GitHub Release
+dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone#v0.8.1"
 ```
 
 Starting with `0.8.0`, the plugin is branded **Easy-Control-Phone (易控)**: the npm package name and runtime identifier are `easy-control-phone`, the Chinese display name is 「易控」, and the English name is `Easy-Control-Phone`. The former plugin identifiers, CLI/skill names, API paths, storage keys, compatibility routes, environment variables and cache directories have been removed; real history/screenshot data moved to `$DSH_HOME/tmp/easy-control-phone`. Only upstream attribution (liyuhan7/dsh-phone-mirror) and the third-party iOS runtime package/download filename that cannot be renamed are retained; see [THIRD-PARTY.md](THIRD-PARTY.md).

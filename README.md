@@ -50,8 +50,8 @@
 ### 1. 安装插件
 
 ```bash
-# 从本仓库安装当前 0.8.0（未创建独立发布 tag）
-dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone"
+# 从 v0.8.1 Release 安装
+dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone#v0.8.1"
 ```
 
 自 `0.8.0` 起，插件品牌统一为「易控（Easy-Control-Phone）」：npm 包名与运行标识为 `easy-control-phone`，中文显示名为「易控」，英文名为 `Easy-Control-Phone`。旧插件标识、CLI/skill 旧名、API 路径、存储键、兼容路由、旧环境变量与旧缓存目录均已移除；真实历史/截图目录迁移至 `$DSH_HOME/tmp/easy-control-phone`。仅上游归属（liyuhan7/dsh-phone-mirror）与无法改名的第三方 iOS 运行时包名/下载文件名保留，见 [THIRD-PARTY.md](THIRD-PARTY.md)。
