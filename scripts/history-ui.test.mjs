@@ -86,11 +86,11 @@ test('历史控制器：GET 读取状态与较旧读取响应不覆盖较新结�
     },
     onChange: (state) => changes.push(state)
   })
-  assert.deepEqual(controller.getSnapshot(), { records: [], enabled: true, loading: false, error: '', clearing: false })
+  assert.deepEqual(controller.getSnapshot(), { records: [], total: 0, enabled: true, loading: false, loadingMore: false, error: '', clearing: false })
   await controller.load()
-  assert.deepEqual(calls[0], { url: '/easy-control-phone/api/history?limit=500', method: 'GET', cache: 'no-store' })
+  assert.deepEqual(calls[0], { url: '/easy-control-phone/api/history?limit=500&offset=0', method: 'GET', cache: 'no-store' })
   assert.deepEqual(controller.getSnapshot(), {
-    records: [{ id: 'r1', action: 'tap' }], enabled: true, loading: false, error: '', clearing: false
+    records: [{ id: 'r1', action: 'tap' }], total: 1, enabled: true, loading: false, loadingMore: false, error: '', clearing: false
   })
   assert.ok(changes.some((state) => state.loading === true), '请求开始时进入加载态')
   assert.equal(changes.at(-1).loading, false)
@@ -104,7 +104,7 @@ test('历史控制器：GET 读取状态与较旧读取响应不覆盖较新结�
   // 下次成功可清空错误并更新 enabled
   await controller.load()
   assert.deepEqual(controller.getSnapshot(), {
-    records: [{ id: 'r2', action: 'swipe' }], enabled: false, loading: false, error: '', clearing: false
+    records: [{ id: 'r2', action: 'swipe' }], total: 1, enabled: false, loading: false, loadingMore: false, error: '', clearing: false
   })
   // 错误响应缺少 error 字段时给出带状态码的中文错误
   step = 4
@@ -189,10 +189,10 @@ test('历史控制器：清除成功需 response.ok 且 JSON ok:true；各类失
   const before = events.length
   assert.equal(await controller.clear(), true)
   assert.deepEqual(requests.at(-1), { url: '/easy-control-phone/api/history', method: 'DELETE' })
-  assert.deepEqual(controller.getSnapshot(), { records: [], enabled: false, loading: false, error: '', clearing: false })
+  assert.deepEqual(controller.getSnapshot(), { records: [], total: 0, enabled: false, loading: false, loadingMore: false, error: '', clearing: false })
   const after = events.slice(before)
   assert.ok(after.some((state) => state.clearing === true), '清除开始进入 clearing 状态')
-  assert.deepEqual(after.at(-1), { records: [], enabled: false, loading: false, error: '', clearing: false })
+  assert.deepEqual(after.at(-1), { records: [], total: 0, enabled: false, loading: false, loadingMore: false, error: '', clearing: false })
 
   // 清除后的轮询从服务器得到空列表并保持空状态
   await controller.load()
@@ -248,7 +248,7 @@ test('历史控制器：清除竞态——清除期间跳过轮询，成功前�
   // DELETE 成功立即清空；此时旧 GET 还没来得及返回
   deleteGate.resolve(jsonResponse(200, { ok: true, cleared: true }))
   assert.equal(await clearingPromise, true)
-  assert.deepEqual(controller.getSnapshot(), { records: [], enabled: true, loading: false, error: '', clearing: false })
+  assert.deepEqual(controller.getSnapshot(), { records: [], total: 0, enabled: true, loading: false, loadingMore: false, error: '', clearing: false })
   assert.equal(events.at(-1).records.length, 0)
 
   // 清除成功后才返回的另一条旧 GET 同样不能把旧列表写回
@@ -335,7 +335,7 @@ test('历史控制器：清除失败时保留记录、丢弃旧轮询且后续�
   assert.equal(flaky.getSnapshot().error, '临时失败')
   assert.equal(await flaky.clear(), true)
   assert.equal(attempts, 2)
-  assert.deepEqual(flaky.getSnapshot(), { records: [], enabled: true, loading: false, error: '', clearing: false })
+  assert.deepEqual(flaky.getSnapshot(), { records: [], total: 0, enabled: true, loading: false, loadingMore: false, error: '', clearing: false })
 })
 
 test('历史面板源码：拖拽手柄、指针事件与清理、键盘可访问性与持久化接线', () => {
@@ -363,15 +363,17 @@ test('历史面板源码：拖拽手柄、指针事件与清理、键盘可访�
   assert.match(source, /stopHistoryDragRef\.current\?\.\(\)/, '卸载或重新拖动前应清理旧监听')
   assert.match(source, /document\.body\.style\.userSelect = 'none'/, '拖动期间禁止选中文本')
   assert.match(source, /document\.body\.style\.userSelect = previousUserSelect/, '拖动结束/卸载恢复文本选择')
-  assert.match(source, /applyHistoryPanel\(\{ height: next, collapsed: false \}, false\)/, '拖动中实时更新高度但不逐帧写存储')
-  assert.match(source, /applyHistoryPanel\(\{ height: next, collapsed: false \}\)/, '拖动结束持久化高度')
-  assert.match(source, /applyHistoryPanel\(\{ height: startHeight, collapsed: false \}\)/, 'pointercancel 恢复起始高度')
+  assert.match(source, /const preview = \(next\) => applyHistoryPanel\(\{ height: null, ratio: next \/ Math\.max\(1, maxHeightRef\.current\) \}, false\)/, '拖动中实时更新共享预览但不逐帧写存储')
+  assert.match(source, /applyHistoryPanel\(\{ height: null, ratio: next \/ Math\.max\(1, maxHeightRef\.current\) \}\)/, '拖动结束只合并高度比例，不覆盖最新折叠值')
+  assert.match(source, /applyHistoryPanel\(\{ height: startPanel\.height, ratio: startPanel\.ratio \}, false\)/, '取消只撤销瞬时高度预览且不写存储')
   assert.match(source, /event\.button !== undefined && event\.button !== 0 && event\.pointerType !== 'touch'/, '忽略右键/中键但支持触屏')
   // 键盘步进与 Home/End/Enter 折叠
   assert.match(source, /stepHistoryHeight\(heightRef\.current, key, maxHeightRef\.current\)/)
   assert.match(source, /key === 'ArrowUp' \|\| key === 'ArrowDown'/)
-  // 组件挂载从 localStorage 读、变化时写
-  assert.match(source, /const \[historyPanel, setHistoryPanel\] = useState\(loadHistoryPanelState\)/)
+  // 组件订阅模块内唯一偏好；存储只在共享更新且 persist 时写。
+  assert.ok(source.includes("const historyPanel = useHistoryPanelPreference()"), "共享偏好 Hook")
+  assert.ok(source.includes("if (persist) saveHistoryPanelState(next)"))
+  assert.ok(source.includes("applyHistoryPanel((base) => ({ collapsed: typeof force === 'boolean' ? force : !base.collapsed }))"), "切换在最新共享快照上计算")
   assert.match(source, /if \(persist\) saveHistoryPanelState\(next\)/)
   assert.match(source, /const HISTORY_PANEL_KEY = 'easy-control-phone:history-panel:v1'/)
   // 样式：拖拽手柄视觉与滚动列表
@@ -381,10 +383,10 @@ test('历史面板源码：拖拽手柄、指针事件与清理、键盘可访�
   assert.match(css, /\.dpm-history__grip:focus-visible \{[^}]*outline:/)
   assert.match(css, /\.dpm-history__list \{[^}]*min-height: 0;[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;[^}]*\}/)
   assert.ok(!/\.dpm-history__list \{[^}]*max-height:\s*260px/.test(css), '列表高度由拖拽状态控制，不再固定 260px')
-  assert.match(source, /className: 'dpm-history__list', style: \{ height: `\$\{effectiveHeight\}px` \}/)
+  assert.ok(source.includes("'aria-label': `操作记录，共 ${list.length} 条`") && source.includes("style: { height: `${effectiveHeight}px` }"))
   // 面板可视高度约束与 aria 数值一致
   assert.match(source, /historyHeightBounds\(panelHeight\)\.max/)
-  assert.match(source, /const effectiveHeight = clampHistoryHeight\(historyPanel\.height, historyMaxHeight\)/)
+  assert.match(source, /const effectiveHeight = clampHistoryHeight\(historyPanel\.height == null \? Math\.round\(historyMaxHeight \* historyPanel\.ratio\) : historyPanel\.height, historyMaxHeight\)/)
   assert.match(source, /if \(panel && typeof ResizeObserver !== 'undefined'\)/)
 })
 
@@ -402,11 +404,18 @@ test('历史面板源码：折叠到底部、计数与筛选保留、内联二�
   assert.match(source, /'data-device-id': record\.device\?\.deviceId \|\| ''/)
   assert.match(source, /const titleText = `操作历史（\$\{list\.length\}/)
   assert.match(source, /toggleCollapsed\(\)/, '手柄双击/键盘/按钮都复用折叠切换')
-  // 折叠态只保留标题栏（筛选/空态/列表不占空间），错误与确认反馈仍可显示
+  // 折叠态只保留标题栏，正文控件、确认、错误、空态、列表与页脚不渲染。
   assert.match(css, /\.dpm-history--collapsed \{ gap: 4px; padding-top: 6px; \}/)
   assert.match(css, /\.dpm-history--collapsed \.dpm-history__filters, \.dpm-history--collapsed \.dpm-history__list, \.dpm-history--collapsed \.dpm-history__empty \{ display: none; \}/)
   assert.match(css, /\.dpm-history--dragging \{ user-select: none; -webkit-user-select: none; \}/)
   assert.match(source, /!collapsed \? h\('div', \{\s*key: 'grip'/, '折叠时卸载拖拽手柄，不额外占行')
+  assert.ok(source.includes("!collapsed ? h('div', { key: 'actions', className: 'dpm-history__actions' }"), '折叠时不渲染刷新清除')
+  assert.ok(source.includes("!collapsed && clearConfirming ? h('div'"), '折叠时清除确认不可见也不可聚焦')
+  assert.ok(source.includes("!collapsed ? h('div', { key: 'filters', className: 'dpm-history__filters' }"), '折叠时筛选搜索不渲染')
+  assert.ok(source.includes("!collapsed && error ? h('div', { key: 'error'"), '折叠时错误提示不渲染')
+  assert.ok(source.includes("!collapsed && enabled && !error && list.length === 0 ? h('div', { key: 'empty'"), '折叠时空态提示不渲染')
+  assert.ok(source.includes("!collapsed && list.length > 0 ? h('ul', { key: 'list'"), '折叠时列表不渲染')
+  assert.ok(source.includes("!collapsed && (safeRecords.length > 0 || loadingMore) ? h('div', { key: 'foot'"), '折叠时不渲染页脚')
   // 清除按钮与内联二次确认（不使用原生 confirm）
   assert.match(source, /'data-testid': 'history-clear'/)
   assert.match(source, /'data-testid': 'history-clear-confirm-row'/)
@@ -422,30 +431,28 @@ test('历史面板源码：折叠到底部、计数与筛选保留、内联二�
   assert.match(source, /disabled: loading \|\| clearing/, '清除期间禁用刷新')
   assert.ok(!/window\.confirm\s*\(/.test(source), '不得使用 window.confirm')
   assert.ok(!/(?:^|[^\w.])confirm\s*\(/.test(source), '不得调用浏览器原生 confirm()')
-  // 与清除状态/控制器/轮询的接线
-  assert.match(source, /const \[historyClearing, setHistoryClearing\] = useState\(false\)/)
-  assert.match(source, /if \(historyClientRef\.current === null\) \{\s*historyClientRef\.current = createHistoryController\(\{/)
-  assert.match(source, /setHistoryRecords\(next\.records\)/)
-  assert.match(source, /setHistoryEnabled\(next\.enabled\)/)
-  assert.match(source, /setHistoryLoading\(next\.loading\)/)
-  assert.match(source, /setHistoryError\(next\.error\)/)
-  assert.match(source, /setHistoryClearing\(next\.clearing\)/)
-  assert.match(source, /const loadHistory = historyClientRef\.current\.load/)
-  assert.match(source, /const clearHistory = historyClientRef\.current\.clear/)
-  assert.match(source, /enabled: historyEnabled,\s*\n\s*onRefresh: loadHistory,\s*\n\s*clearing: historyClearing,\s*\n\s*onClear: clearHistory/)
-  assert.match(source, /void loadHistory\(\)/)
-  assert.match(source, /setInterval\(\(\) => \{ void loadHistory\(\) \}, 5000\)/)
+  // 共享 Hook 持有控制器；两侧都只消费同一份状态与操作。
+  assert.match(source, /function usePhoneHistoryFeed\(\{ visible = true, pollMs = 5000 \} = \{}\)/)
+  assert.match(source, /const \[feed, setFeed\] = useState\(\{ records: \[\], total: 0, enabled: true, loading: false, loadingMore: false, error: '', clearing: false \}\)/)
+  assert.match(source, /controllerRef\.current = createHistoryController\(\{ onChange: setFeed \}\)/)
+  assert.match(source, /const refresh = useCallback\(\(\) => controller\.load\(\), \[controller\]\)/)
+  assert.match(source, /const loadMore = useCallback\(\(\) => controller\.loadMore\(\), \[controller\]\)/)
+  assert.match(source, /const clear = useCallback\(\(\) => controller\.clear\(\), \[controller\]\)/)
+  assert.match(source, /void controller\.load\(\)/)
+  assert.match(source, /void controller\.load\(\)\n\s*\}, pollMs\)/)
+  assert.match(source, /onRefresh: feed\.refresh, onLoadMore: feed\.loadMore, onClear: feed\.clear/)
+  assert.match(source, /const \[filter, setFilter\] = useState\(\{ device: 'all', action: 'all', source: 'all', category: 'all', result: 'all', query: '' \}\)/)
   // 控制器实现：DELETE 接口、响应校验、成功清空/失败保留
   assert.match(source, /await doFetch\(\`\$\{BASE\}\/history\`, \{ method: 'DELETE', cache: 'no-store' \}\)/)
   assert.ok(source.includes("if (!response.ok) throw new Error(data?.error ?? `清除历史失败（${response.status}）`)"))
   assert.match(source, /if \(data\?\.ok !== true\) throw new Error\(data\?\.error \?\? '清除历史失败：服务端未确认清除'\)/)
-  assert.match(source, /state = \{ \.\.\.state, records: \[\], error: '', loading: false, clearing: false \}/)
+  assert.match(source, /state = \{ \.\.\.state, records: \[\], total: 0, error: '', loading: false, loadingMore: false, clearing: false \}/)
   assert.match(source, /if \(clearing\) return false/)
-  assert.match(source, /clearing = true\s*\n\s*seq \+= 1\s*\n\s*patch\(\{ clearing: true, error: '' \}\)/)
-  assert.match(source, /if \(clearing\) return\s*\n\s*const requestSeq = \+\+seq/, '清除期间跳过轮询 GET')
-  assert.match(source, /if \(clearing \|\| requestSeq !== seq\) return/, '旧 GET 响应被丢弃')
-  // 筛选条件由 PhonePanel 保留：清除只清记录，不重置 filter
-  assert.match(source, /onFilter: \(next\) => setHistoryFilter\(\(prev\) => \(\{ \.\.\.prev, \.\.\.next \}\)\)/)
+  assert.match(source, /clearing = true\s*\n\s*pending = false\s*\n\s*seq \+= 1\s*\n\s*patch\(\{ clearing: true, error: '' \}\)/)
+  assert.match(source, /if \(clearing\) return false\s*\n\s*return readPage\(0, false\)/, '清除期间跳过轮询 GET')
+  assert.match(source, /if \(clearing \|\| requestSeq !== seq\) return false/, '旧 GET 响应被丢弃')
+  // 筛选条件由 PhoneHistory 自持：两侧共享，清除只清记录，不重置筛选。
+  assert.match(source, /const onFilter = useCallback\(\(next\) => setFilter\(\(prev\) => \(\{ \.\.\.prev, \.\.\.next \}\)\), \[\]\)/)
   assert.match(source, /暂无匹配的操作历史/)
   assert.match(source, /正在读取操作历史/)
 })
@@ -491,7 +498,11 @@ test('预设工具栏源码：Android/iOS 按钮全部保留且顺序不变，�
   assert.ok(source.includes("disabled: (!activeRunning && !serial) || String(activeSession?.serial || serial).includes(':') || Boolean(busy)"))
   assert.ok(source.includes("disabled: Boolean(busy) || !wirelessAddress"))
   assert.ok(source.includes("title: wirelessPlatform === 'ios' ? '停止这台 iPhone 的无线投屏或取消重连，保留配对' : '断开电脑与这台无线设备之间的通道，不影响其他设备'"))
-  assert.ok(source.includes("const [pairAddress, setPairAddress] = useState('')") && source.includes("const [pairConnect, setPairConnect] = useState('')") && source.includes("const [iosAddress, setIosAddress] = useState('')"))
+  // 配对/手填地址改为工作区共享字段，视图通过 update 回写，另一端可以即时看到同一输入和结果。
+  assert.ok(["pairAddress: ''", "pairConnect: ''", "iosAddress: ''", "pairCode: '', pairNote: '', pairConnect: ''"].some((part) => source.includes(part)))
+  assert.match(source, /let state = \{\s*status: null,[\s\S]*?pairAddress: '', pairCode: '', pairNote: '', pairConnect: ''/)
+  assert.match(source, /workspace\.update\(\{ pairAddress: value \}\)/)
+  assert.match(source, /workspace\.update\(\{ iosAddress: value \}\)/)
   // 分组 DOM 与平台类保留，供按钮流展平与无障碍标签使用
   assert.ok(source.includes("className: `dpm-tools dpm-tools--${activePlatform}`"))
   assert.match(source, /className: 'dpm-nav-bar', role: 'group', 'aria-label': '导航按键'/)
@@ -501,11 +512,15 @@ test('预设工具栏源码：Android/iOS 按钮全部保留且顺序不变，�
   assert.match(source, /className: 'dpm-tools__row dpm-tools__group dpm-tools__group--system'/)
   assert.match(source, /className: 'dpm-wire', role: 'group', 'aria-label': '连接管理'/)
   // 新结构：导航/快捷系统/连接管理三块按钮统一包在 dpm-toolbar 流内；配对与手填地址表单在其外、按原顺序独立成块
-  assert.match(source, /h\('div', \{ key: 'dock', className: 'dpm-dock' \}, \[/)
+  assert.match(source, /h\('div', \{ key: 'quickbar', className: 'dpm-quickbar' \}, \[/)
+  const quickIndex = source.indexOf("key: 'quickbar', className: 'dpm-quickbar'")
+  const workbenchIndex = source.indexOf("key: 'workbench', className: 'dpm-workbench'")
+  const stageIndex = source.indexOf("key: 'stage-area', className: 'dpm-stage-area'")
+  assert.ok(workbenchIndex > 0 && quickIndex > workbenchIndex && quickIndex < stageIndex, '快捷区必须位于工作台内、舞台之前')
   const toolbarIndex = source.indexOf("key: 'toolbar', className: 'dpm-toolbar'")
   const addressFormIndex = source.indexOf("key: 'ios-address-form'")
   const pairFormIndex = source.indexOf("key: 'pair', className: 'dpm-pair'")
-  assert.ok(toolbarIndex > 0, 'dpm-dock 内应有 dpm-toolbar 按钮流容器')
+  assert.ok(toolbarIndex > 0, '快捷区内应有 dpm-toolbar 按钮流容器')
   assert.ok(addressFormIndex > toolbarIndex && pairFormIndex > addressFormIndex, '手填地址与配对表单应位于按钮流之后的独立整行块')
   const toolbarBlock = source.slice(toolbarIndex, addressFormIndex)
   assert.ok(toolbarBlock.includes("key: 'nav'") && toolbarBlock.includes("key: 'tools'") && toolbarBlock.includes("key: 'wire'"), '按钮流应同时包含导航、工具系统与连接管理')
@@ -519,44 +534,160 @@ test('预设工具栏源码：Android/iOS 按钮全部保留且顺序不变，�
   ]) assert.ok(source.includes(fragment), '配对/手填地址表单缺少原有控件或提交逻辑：' + fragment)
 })
 
-test('预设工具栏样式：紧凑按内容定宽按钮流自动换行，按钮尺寸与伸展有上限且不隐藏', () => {
+test('预设工具栏样式：顶部自适应网格保持原有分组和回调，允许换行而不裁切', () => {
   const css = extractCss()
-  assert.match(css, /\.dpm-dock \{ display: flex; flex-direction: column; gap: 8px; flex: none; padding-top: 2px; min-width: 0; \}/)
-  // 工具栏是唯一可换行的 flex 按钮流，旧的固定三列/等宽拉伸网格和窄屏隐藏规则全部移除
-  assert.match(css, /\.dpm-toolbar \{ display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 5px 3px; min-width: 0; flex: none; \}/)
-  assert.ok(!source.includes('dpm-tools__sep'), '不再使用隐藏 separator 布局')
-  assert.ok(!css.includes('@media (max-width: 360px)'), '不依赖视口媒体查询隐藏/重排按钮')
-  assert.ok(!/\.dpm-(?:nav-bar|tools|tools__row|tools__group|wire)[^{]*\{[^}]*grid-template-columns/.test(css), '工具栏不再使用固定列网格')
-  assert.ok(!/\.dpm-(?:nav-bar|tools|tools__row|tools__group|wire)[^{]*\{[^}]*display:\s*grid/.test(css), '工具栏组不再生成 grid 大块')
-  assert.ok(!/\.dpm-btn[^{]*\{[^}]*display:\s*none/.test(css), '任何按钮都不在窄屏隐藏')
-  assert.ok(!/\.dpm-btn[^{]*\{[^}]*visibility:\s*hidden/.test(css), '任何按钮都不通过 visibility 隐藏')
-  // 组容器用 display: contents 展平，让全部按钮进入同一 flex 流并按顺序自然换行
+  // 重排只改变位置与容器，原有动作定义、禁用条件、分组与处理函数均保留。
+  assert.match(source, /h\('div', \{ key: 'quickbar', className: 'dpm-quickbar' \}, \[/)
+  assert.ok(!source.includes("key: 'dock', className: 'dpm-dock'"), '旧右侧控制坞不再渲染')
+  assert.match(css, /\.dpm-quickbar \{[^}]*container-type: inline-size; container-name: dpm-quickbar;/)
+  assert.match(css, /\.dpm-quickbar > \.dpm-toolbar \{[^}]*display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/)
+  assert.match(css, /@container dpm-quickbar \(min-width: 250px\) \{ \.dpm-quickbar > \.dpm-toolbar \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); \} \}/)
+  assert.match(css, /@container dpm-quickbar \(min-width: 440px\) \{ \.dpm-quickbar > \.dpm-toolbar \{ grid-template-columns: repeat\(6, minmax\(0, 1fr\)\); \} \}/)
+  assert.match(css, /@container dpm-quickbar \(min-width: 836px\) \{ \.dpm-quickbar > \.dpm-toolbar \{ grid-template-columns: repeat\(12, minmax\(0, 1fr\)\); \} \}/)
+  const overrides = [...css.matchAll(/\.dpm-toolbar \.dpm-btn \{([^}]*)\}/g)]
+  const rule = overrides.map((item) => item[1]).find((value) => value.includes('flex: initial'))
+  assert.match(rule, /flex: initial; width: 100%; max-width: none; min-width: 0;/)
+  assert.match(rule, /height: auto; padding: 4px 3px; gap: 3px; font-size: 11\.5px;/)
+  assert.match(rule, /white-space: normal; overflow-wrap: anywhere; text-align: center;/)
   assert.match(css, /\.dpm-nav-bar, \.dpm-tools, \.dpm-tools__row, \.dpm-tools__group, \.dpm-wire \{ display: contents; \}/)
-  assert.ok(!/\.dpm-nav-bar \.dpm-btn \{[^}]*width: 100%/.test(css), '导航按钮不再拉满整行等分')
-  assert.ok(!/\.dpm-tools \.dpm-btn \{[^}]*width: 100%/.test(css), '工具按钮不再拉满整列')
-  assert.ok(!/\.dpm-wire \.dpm-btn \{[^}]*width: 100%/.test(css), '连接按钮不再拉满整行')
-  // 按钮：自然内容宽 + 适度伸展，但高度与最大宽度受控，min-width 防压缩裁切
-  const toolbarButton = css.match(/\.dpm-toolbar \.dpm-btn \{([^}]*)\}/)
-  assert.ok(toolbarButton, '应定义工具栏按钮尺寸规则')
-  const rule = toolbarButton[1]
-  assert.match(rule, /flex: 1 1 auto;/, '按钮可按内容宽为主并在行内适度分配余宽')
-  assert.match(rule, /min-width: max-content;/, '按钮不得被压缩到裁切图标或文字')
-  const maxWidth = /max-width:\s*(\d+)px;/.exec(rule)
-  assert.ok(maxWidth && Number(maxWidth[1]) >= 72 && Number(maxWidth[1]) <= 128, '按钮应有合理的最大宽度上限，避免被拉成巨型')
-  const height = /height:\s*(\d+)px;/.exec(rule)
-  assert.ok(height && Number(height[1]) >= 28 && Number(height[1]) <= 32, '按钮高度应保持在 28-32px 紧凑区间')
-  assert.match(rule, /padding: 0 4px;/, '按钮水平内边距应紧凑且让两平台长标签在宽档一行放下')
-  assert.match(rule, /gap: 3px;/, '按钮内图标与文字间距保持紧凑可读')
-  assert.match(rule, /box-sizing: border-box;/)
-  assert.match(css, /\.dpm-toolbar \.dpm-wire \.dpm-btn \{ font-size: 11px; \}/, '连接管理长文案按钮保持较小字号以降低行宽')
-  // 基础按钮单行不换行文字，避免文字裁切
-  const baseButton = css.match(/\.dpm-btn \{([^}]*)\}/)
-  assert.ok(baseButton, '基础按钮规则应保留')
-  assert.match(baseButton[1], /white-space: nowrap;/)
-  // 组间视觉分隔：每组末按钮留额外 5px 右间距（组内 3px、组间 8px），零散末行按钮受 max-width 限制
-  assert.match(css, /\.dpm-nav-bar > \.dpm-btn:last-child,[^}]*\.dpm-tools__group--system > \.dpm-btn:last-child \{ margin-right: 5px; \}/)
-  // 连接管理是最后一组，末按钮右侧没有后续按钮，不再附加无视觉作用的额外间距
-  assert.ok(!/\.dpm-wire > \.dpm-btn:last-child[^{]*\{[^}]*margin-right/.test(css), '连接管理末按钮不应再占用无视觉作用的组尾间距')
-  // 配对/手填地址表单保持独立整行块样式（纵向表单，不参与工具栏 flex 流）
-  assert.match(css, /\.dpm-pair \{ display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; border: 0\.5px solid var\(--dsw-alias-border-l2, rgba\(127,127,127,\.2\)\); background: rgba\(127,127,127,\.04\); \}/)
+  assert.ok(!css.includes('dpm-dock {'), '旧右列侧坞样式已移除')
+  assert.match(css, /\.dpm-pair \{[^}]*display: flex; flex-direction: column; gap: 6px;/)
+  assert.match(css, /\.dpm-pair \.dpm-row \{ flex-wrap: wrap; \}/)
+  assert.match(source, /className: pairing \? 'dpm-btn dpm-btn--active' : 'dpm-btn'/)
+  assert.ok(source.includes("onClick: togglePairing") && source.includes("onClick: dropWireless"))
+})
+
+test('共享历史分页：追加、耗尽、失败保留数据、刷新丢弃旧翻页且清除使在途翻页失效', async () => {
+  const api = getClientTest()
+  const calls = []
+  let mode = 'pages'
+  let gate = null
+  const all = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }, { id: 'e' }]
+  const controller = api.createHistoryController({
+    pageSize: 2,
+    fetchImpl: async (url, init) => {
+      calls.push(url)
+      if (init?.method === 'DELETE') return jsonResponse(200, { ok: true, cleared: true })
+      if (mode === 'fail' && url.includes('offset=2')) return jsonResponse(500, { error: '下一页失败' })
+      if (gate) { const current = gate; gate = null; return current.promise }
+      const parsed = new URL(url, 'http://local')
+      const limit = Number(parsed.searchParams.get('limit')); const offset = Number(parsed.searchParams.get('offset'))
+      return jsonResponse(200, { records: all.slice(offset, offset + limit), total: all.length, enabled: true })
+    }
+  })
+  await controller.load()
+  assert.equal(calls[0], '/easy-control-phone/api/history?limit=2&offset=0')
+  assert.deepEqual(controller.getSnapshot().records.map((record) => record.id), ['a', 'b'])
+  assert.equal(controller.getSnapshot().total, 5)
+  const firstGate = deferred()
+  gate = firstGate
+  const more = controller.loadMore()
+  gate = null
+  assert.equal(controller.getSnapshot().loadingMore, true)
+  assert.equal(await controller.loadMore(), false, '在途翻页不可重复发起')
+  assert.equal(calls.length, 2)
+  firstGate.resolve(jsonResponse(200, { records: all.slice(2, 4), total: 5, enabled: true }))
+  assert.equal(await more, true)
+  assert.deepEqual(controller.getSnapshot().records.map((record) => record.id), ['a', 'b', 'c', 'd'])
+  assert.equal(controller.getSnapshot().loadingMore, false)
+  await controller.loadMore()
+  assert.equal(calls.at(-1), '/easy-control-phone/api/history?limit=2&offset=4')
+  assert.deepEqual(controller.getSnapshot().records.map((record) => record.id), ['a', 'b', 'c', 'd', 'e'])
+  assert.equal(await controller.loadMore(), false, '达到 total 后不再请求')
+  assert.equal(calls.length, 3)
+
+  // 下一页失败保留已加载的四条与总数，错误可清除后重试。
+  await controller.load(); mode = 'fail'; gate = null
+  assert.equal(await controller.loadMore(), false)
+  assert.equal(controller.getSnapshot().records.length, 2, '刷新回到第一页，失败不追加半页')
+  assert.equal(controller.getSnapshot().total, 5)
+  assert.equal(controller.getSnapshot().error, '下一页失败')
+  assert.equal(controller.getSnapshot().loadingMore, false)
+  mode = 'pages'
+  assert.equal(await controller.loadMore(), true)
+  assert.equal(controller.getSnapshot().records.length, 4)
+  assert.equal(controller.getSnapshot().error, '')
+
+  // 旧翻页晚于刷新返回时丢弃；刷新结果不能被旧页拼接污染。
+  await controller.load()
+  const slowMore = deferred()
+  // 下一次 loadMore 直接返回 slowMore，随后的 load 立即返回新快照。
+  let interceptMore = true
+  const racing = api.createHistoryController({
+    pageSize: 2,
+    fetchImpl: (url, init) => {
+      if (interceptMore && url.includes('offset=2')) { interceptMore = false; return slowMore.promise }
+      if (init?.method === 'DELETE') return jsonResponse(200, { ok: true, cleared: true })
+      return jsonResponse(200, { records: [{ id: 'fresh-1' }, { id: 'fresh-2' }], total: 4, enabled: true })
+    }
+  })
+  await racing.load()
+  const staleMore = racing.loadMore()
+  assert.equal(racing.getSnapshot().loadingMore, true)
+  await racing.load()
+  assert.deepEqual(racing.getSnapshot().records.map((record) => record.id), ['fresh-1', 'fresh-2'])
+  assert.equal(racing.getSnapshot().loadingMore, false)
+  slowMore.resolve(jsonResponse(200, { records: [{ id: 'stale-a' }, { id: 'stale-b' }], total: 4 }))
+  await staleMore
+  assert.deepEqual(racing.getSnapshot().records.map((record) => record.id), ['fresh-1', 'fresh-2'], '旧翻页不得追加到刷新结果')
+
+  // 清除成功后旧翻页响应才回来，也不得把记录写回清空状态。
+  const clearing = api.createHistoryController({
+    pageSize: 2,
+    fetchImpl: (url, init) => {
+      if (init?.method === 'DELETE') return jsonResponse(200, { ok: true, cleared: true })
+      if (url.includes('offset=2')) return slowMore.promise
+      return jsonResponse(200, { records: [{ id: 'x' }, { id: 'y' }], total: 3 })
+    }
+  })
+  await clearing.load()
+  const oldMore = clearing.loadMore()
+  assert.equal(await clearing.clear(), true)
+  assert.deepEqual(clearing.getSnapshot(), { records: [], total: 0, enabled: true, loading: false, loadingMore: false, error: '', clearing: false })
+  slowMore.resolve(jsonResponse(200, { records: [{ id: 'z' }], total: 3 }))
+  await oldMore
+  assert.deepEqual(clearing.getSnapshot().records, [])
+  assert.equal(await clearing.loadMore(), false)
+})
+
+test('共享历史筛选：仅失败与设备、来源、类别、动作、搜索按同一规则组合', () => {
+  const { filterHistory } = getClientTest()
+  const records = [
+    { action: 'tap', ok: true, source: 'manual', category: 'operation', summary: '点击屏幕 (10,20)', device: { deviceId: 'android:A', serial: 'A', displayName: 'Phone A' } },
+    { action: 'power', ok: false, source: 'manual', category: 'operation', errorCode: 'E_TIMEOUT', summary: '电源键超时', device: { deviceId: 'android:A', serial: 'A', displayName: 'Phone A' } },
+    { action: 'tap', pending: true, source: 'plugin', category: 'connection', summary: '后台运行中', device: { deviceId: 'ios:B', serial: 'B', model: 'Phone B' } }
+  ]
+  assert.deepEqual(filterHistory(records, { result: 'failed' }).map((record) => record.action), ['power'])
+  assert.deepEqual(filterHistory(records, { result: 'failed', query: '电源' }).map((record) => record.action), ['power'])
+  assert.deepEqual(filterHistory(records, { result: 'all', source: 'manual' }).length, 2)
+  assert.deepEqual(filterHistory(records, { category: 'connection' }).map((record) => record.source), ['plugin'])
+  assert.deepEqual(filterHistory(records, { device: 'ios:B', query: '运行中' }).length, 1)
+  assert.equal(filterHistory(records, { result: 'failed', device: 'ios:B' }).length, 0, '组合条件取交集')
+})
+
+test('夜间可读性契约：共享语义令牌、各交互状态、占位符和禁用态不再使用整控件透明度', () => {
+  const css = extractCss()
+  const themeStart = css.indexOf('/* === 语义主题与交互状态')
+  assert.ok(themeStart > 0)
+  const theme = css.slice(themeStart)
+  for (const token of ['--dpm-text:', '--dpm-text-2:', '--dpm-text-3:', '--dpm-text-disabled:', '--dpm-surface:', '--dpm-field-bg:', '--dpm-focus:', '--dpm-primary-bg:', '--dpm-ok-text:', '--dpm-warn-text:', '--dpm-danger-text:']) assert.ok(theme.includes(token), '缺少统一语义令牌 ' + token)
+  assert.match(theme, /\.dpm-panel, \.ecp-center \{[\s\S]*?color-scheme: light dark;/)
+  assert.match(theme, /\.dpm-btn:disabled,[^{]*\{[^}]*opacity: 1;[^}]*color: var\(--dpm-text-disabled\);[^}]*background: var\(--dpm-disabled-bg\);/)
+  assert.match(theme, /\.dpm-toolbar \.dpm-btn:hover:not\(:disabled\) \{[^}]*color: var\(--dpm-accent-text\);[^}]*background: var\(--dpm-accent-weak\);/)
+  assert.match(theme, /\.dpm-btn--active, \.dpm-btn--active:hover:not\(:disabled\) \{[^}]*color: var\(--dpm-accent-text\);/)
+  assert.match(theme, /\.dpm-seg__btn--active,[^{]*\{[^}]*color: var\(--dpm-accent-text\);[^}]*opacity: 1;/)
+  assert.match(theme, /\.dpm-field \{[^}]*color: var\(--dpm-text\); background: var\(--dpm-field-bg\); border-color: var\(--dpm-border-strong\);/)
+  assert.match(theme, /\.dpm-field::placeholder,[^{]*\{[^}]*color: var\(--dpm-text-2\); opacity: 1;/)
+  assert.match(theme, /\.dpm-field:disabled::placeholder \{ color: var\(--dpm-text-disabled\); opacity: 1; \}/)
+  assert.match(theme, /\.dpm-field:focus-visible \{[^}]*outline: 2px solid var\(--dpm-focus\);/)
+  assert.match(theme, /\.dpm-btn:focus-visible,[^{]*\{[^}]*outline: 2px solid var\(--dpm-focus\);/)
+  assert.match(theme, /\.dpm-panel option, \.ecp-center option \{[^}]*color: var\(--dpm-text\); background: var\(--dpm-surface\);/)
+  for (const name of ['--dpm-accent-text', '--dpm-violet-text', '--dpm-teal-text', '--dpm-warn-text'])  assert.match(theme, new RegExp('\\.dpm-history__badge[^}]*color: var\\(' + name.replace('--', '--') + '\\)'))
+  assert.match(theme, /\.dpm-history__summary \{[^}]*color: var\(--dpm-text-2\); opacity: 1;/)
+  assert.match(theme, /\.dpm-caption \{[^}]*color: var\(--dpm-text-2\); opacity: 1;/)
+  assert.match(source, /function CenterPanel[^{]*\{[\s\S]*?const historyFeed = usePhoneHistoryFeed\(\{ visible, pollMs: CENTER_REFRESH_MS \}\)/)
+  assert.match(source, /function CenterPanel[^{]*\{[\s\S]*?PhoneHistory\(\{/)
+  assert.match(source, /showHistory \? h\(PhoneHistoryPanel, \{ key: 'history', visible: Boolean\(visible\) \}\)/)
+  assert.match(source, /function PhonePanel[^{]*\{[\s\S]*?showHistory: true, embedded: false/)
+  assert.ok(!source.includes('const historyBody = []') && !source.includes('const loadHistory = useCallback'), '旧中心历史实现已删除')
 })

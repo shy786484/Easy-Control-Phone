@@ -222,7 +222,7 @@ test('宿主 apply 注册规范路由与 skill provider：Config 仅保留投屏
   const enabled = runHost({})
   assert.deepEqual(enabled.warnings, [])
   const shape = enabled.configShape()
-  assert.deepEqual(Object.keys(shape), ['adbPath', 'mode', 'maxSize', 'maxFps', 'videoBitRate', 'audio', 'iosWirelessHost', 'screencapIntervalMs', 'serverJar', 'autoOpenScreenOnAction'])
+  assert.deepEqual(Object.keys(shape), ['adbPath', 'mode', 'maxSize', 'maxFps', 'videoBitRate', 'audio', 'iosWirelessHost', 'screencapIntervalMs', 'serverJar', 'autoOpenScreenOnAction', 'showLeftEntry'])
   assert.equal(shape.adbPath.defaultValue, '')
   assert.equal(shape.mode.defaultValue, 'auto')
   assert.equal(shape.maxSize.defaultValue, 1280)
@@ -233,6 +233,7 @@ test('宿主 apply 注册规范路由与 skill provider：Config 仅保留投屏
   assert.equal(shape.screencapIntervalMs.defaultValue, 260)
   assert.equal(shape.serverJar.defaultValue, '')
   assert.equal(shape.autoOpenScreenOnAction.defaultValue, false)
+  assert.equal(shape.showLeftEntry.defaultValue, true)
   assert.equal(enabled.loaded.normalizeMaxSize(0), 0)
   assert.equal(enabled.loaded.normalizeMaxSize(720), 720)
   assert.equal(enabled.loaded.normalizeMaxSize(1080), 1080)
@@ -251,6 +252,7 @@ test('宿主 apply 注册规范路由与 skill provider：Config 仅保留投屏
   assert.equal(settings.serverJar, '')
   assert.equal(settings.iosWirelessHost, '')
   assert.equal(settings.autoOpenScreenOnAction, false)
+  assert.equal(settings.showLeftEntry, true)
   assert.deepEqual(enabled.providerCalls, { android: 1, ios: 1 })
   for (const path of canonicalPaths) assert.ok(enabled.registered.has(path), `缺少规范路由 ${path}`)
   assert.equal(enabled.registered.size, canonicalPaths.length)
@@ -440,6 +442,26 @@ test('宿主 apply 注册规范路由与 skill provider：Config 仅保留投屏
   assert.equal(sseEventsSince(sseDynamic.response, afterDynamicOn).some((event) => event.type === 'config' && event.autoOpenScreenOnAction === false), true, '关闭后按现有机制广播 config')
   dynamicHost.cleanupSkill()
   dynamicHost.cleanup()
+  // 左侧「易控」入口开关：宿主配置默认显示；/config、SSE ready 与运行期 config 广播同步携带该字段。
+  let runtimeLeftEntry = true
+  const centerHost = runHost({ showLeftEntry: { get: () => runtimeLeftEntry } })
+  const centerConfigRoute = await callRoute(centerHost, 'GET', '/easy-control-phone/api/config')
+  assert.equal(JSON.parse(String(centerConfigRoute.response.body)).showLeftEntry, true)
+  const centerStatusRoute = await callRoute(centerHost, 'GET', '/easy-control-phone/api/status')
+  assert.equal(JSON.parse(String(centerStatusRoute.response.body)).config.showLeftEntry, true)
+  const sseCenter = await callRoute(centerHost, 'GET', '/easy-control-phone/api/events')
+  assert.match(String(sseCenter.response.body), /"ready".*"showLeftEntry":true/, 'SSE ready 应携带 showLeftEntry=true')
+  const beforeCenterHide = String(sseCenter.response.body).length
+  runtimeLeftEntry = false
+  centerHost.tick()
+  const hideConfig = sseEventsSince(sseCenter.response, beforeCenterHide)
+  assert.equal(hideConfig.some((event) => event.type === 'config' && event.showLeftEntry === false && event.autoOpenScreenOnAction === false), true, '关闭入口后广播 config.showLeftEntry=false')
+  const afterCenterHide = String(sseCenter.response.body).length
+  runtimeLeftEntry = true
+  centerHost.tick()
+  assert.equal(sseEventsSince(sseCenter.response, afterCenterHide).some((event) => event.type === 'config' && event.showLeftEntry === true), true, '开启入口后广播 config.showLeftEntry=true')
+  centerHost.cleanupSkill()
+  centerHost.cleanup()
   // 连接管理类：无线连接成功经 route 广播 action='adb-connect' 触发自动打开；失败与普通 /connect 不广播。
   const routeHost = runHost({ autoOpenScreenOnAction: true }, {
     connectAddress: async (rawAddress) => {

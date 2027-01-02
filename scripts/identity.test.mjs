@@ -10,7 +10,7 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
 test('package.json 使用新名称、显示元数据与仓库地址', () => {
   assert.equal(pkg.name, 'easy-control-phone')
-  assert.match(pkg.version, /^0\.8\.\d+$/)
+  assert.equal(pkg.version, '0.9.0')
   assert.match(pkg.description, /易控/)
   assert.match(pkg.description, /Easy-Control-Phone/)
   assert.equal(pkg.repository.url, 'git+https://github.com/shy786484/Easy-Control-Phone.git')
