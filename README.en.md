@@ -50,8 +50,8 @@ Both pipelines share the sidebar session and media layers. Collapsing the sideba
 ### 1. Install the plugin
 
 ```bash
-# Install v0.8.1 from the GitHub Release
-dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone#v0.8.1"
+# Install v0.9.0 from the GitHub Release
+dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone#v0.9.0"
 ```
 
 Starting with `0.8.0`, the plugin is branded **Easy-Control-Phone (易控)**: the npm package name and runtime identifier are `easy-control-phone`, the Chinese display name is 「易控」, and the English name is `Easy-Control-Phone`. The former plugin identifiers, CLI/skill names, API paths, storage keys, compatibility routes, environment variables and cache directories have been removed; real history/screenshot data moved to `$DSH_HOME/tmp/easy-control-phone`. Only upstream attribution (liyuhan7/dsh-phone-mirror) and the third-party iOS runtime package/download filename that cannot be renamed are retained; see [THIRD-PARTY.md](THIRD-PARTY.md).
@@ -167,12 +167,14 @@ Override defaults in the profile's `cordis.patch.yml`:
 
 ## Verification and known limits
 
-**Verified (measured for 0.8.1 in this round)**:
+**Verified before the 0.9.0 release (repository checks)**:
 
-- Syntax and build: `node --check lib/client.js`, `node --check lib/client.bundle.js`, `npm run build` and `npm run check` (including `build:check`) all exited 0.
-- Automated regression: full `npm test` exited 0 — 20 `node:test` scripts passed 116 cases with 0 failures (including 5 new `plugin-config-slot.test.mjs` cases covering `plugins.bundle.config` registration vs removal of settings sections, the single switch, class-method `this` binding, on/off, host rejection/error/saving/unavailable, snapshot subscription and `form.state`/`form.mutate` compatibility; existing `identity.test.mjs` 4, `history-clear` 10, `history-ui` 8, `history-autoopen` 9, `history-coverage` 15, `history-client` 7, `host-plugin` 4, etc. still pass), and `phone-actions` reported 33 passed / 0 failed — 21 scripts / 149 checks passed in total. Tests ran with `DSH_HOME` pointed at a temporary directory so they did not write real user history.
-- Isolated real page interaction (DSH 0.4.0-rc.1, temporary `DSH_HOME`, temporary `probe` profile, headless Edge at 1440×1000): all 13 UI checks passed — the installed **Plugins → 易控** detail page shows `v0.8.1`, the single switch and its original description; `/easy-control-phone/api/config` starts `false`; clicking the switch shows 「已开启」 with Host config `true`; clicking again shows 「已关闭」 and restores `false`; the Settings dialog navigation only contains 「通用设置/模型/Agent 预设/远程连接」 etc., and the dialog contains no 「易控」 section or switch; the browser console had 0 error/pageerror.
-- Prior compatibility loading checks (measured for 0.8.0; page interaction not rerun per version for 0.8.1): **0.2.2-rc.5, 0.3.0-rc.4, 0.3.0-rc.5 and 0.4.0-rc.1** all passed Host activation, plugin in the boot graph, HTTP 200 for `/easy-control-phone/api/config|status|history` and `/easy-control-phone/audio-worklet.js`, plugin style injection (`dpmStyles=true`) and 0 console errors; this round also confirmed all four plugin managers include the `plugins.bundle.config` slot and `configForms`.
+- Syntax and build: `node --check lib/client.js` and `npm run check` (including `build:check`) exited 0; full `npm test` passed 26 scripts and 186 checks with 0 failures. Tests used a temporary `DSH_HOME` and cover the shared history controller/paging/combined filters, runtime root and device keep-alive, column/history-size preferences, default-collapsed history with cross-instance synchronization, theme contracts and high-DPI style regressions.
+- Real Edge and device coverage: during development, isolated DSH profiles with temporary `DSH_HOME` were used for layered acceptance — 24 high-resolution dark/light checks had no overlap or clipping, and contrast audits over 8,001 text samples measured minimum ratios of 4.97:1 in dark and 4.93:1 in light. Later real-page runs covered 1920 dark/light themes, history default-collapsed → expand → reload persistence → cross-entry synchronization, drag, keyboard resize, reset, reclaiming the ultra-wide history column, and empty/small/large histories. Real Android hardware covered control retention while switching entries, mute, release on disconnect and window enlargement. Physical 4K displays, real iPhone hardware and every older DSH version were not rerun for each feature; see the Release notes for the independent load check of the final GitHub-installed release.
+
+**Historical records (measured for 0.8.1, not individually rerun for 0.9.0)**:
+
+- The 0.8.1 release reported 21 scripts / 149 checks (including 33 `phone-actions` checks); 13 isolated DSH 0.4.0-rc.1 UI checks covered the single detail-page switch, write-back and removal of the Settings section. Earlier DSH 0.2.2-rc.5, 0.3.0-rc.4, 0.3.0-rc.5 and 0.4.0-rc.1 Host/route/style-injection compatibility results from 0.8.0 remain historical records.
 
 **Compatibility fixes and limits**:
 

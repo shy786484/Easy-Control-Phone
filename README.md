@@ -50,8 +50,8 @@
 ### 1. 安装插件
 
 ```bash
-# 从 v0.8.1 Release 安装
-dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone#v0.8.1"
+# 从 v0.9.0 Release 安装
+dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone#v0.9.0"
 ```
 
 自 `0.8.0` 起，插件品牌统一为「易控（Easy-Control-Phone）」：npm 包名与运行标识为 `easy-control-phone`，中文显示名为「易控」，英文名为 `Easy-Control-Phone`。旧插件标识、CLI/skill 旧名、API 路径、存储键、兼容路由、旧环境变量与旧缓存目录均已移除；真实历史/截图目录迁移至 `$DSH_HOME/tmp/easy-control-phone`。仅上游归属（liyuhan7/dsh-phone-mirror）与无法改名的第三方 iOS 运行时包名/下载文件名保留，见 [THIRD-PARTY.md](THIRD-PARTY.md)。
@@ -167,12 +167,14 @@ dsh plugin --profile <profile> add "github:shy786484/Easy-Control-Phone#v0.8.1"
 
 ## 验证与已知限制
 
-**已通过（0.8.1 本轮实测）**：
+**已通过（0.9.0 发布前仓库实测）**：
 
-- 语法与构建：`node --check lib/client.js`、`node --check lib/client.bundle.js`、`npm run build`、`npm run check`（含 `build:check`）均退出码 0。
-- 自动化回归：完整 `npm test` 退出码 0——20 个 `node:test` 脚本共 116 项通过、0 失败（新增 `plugin-config-slot.test.mjs` 5 项：覆盖 `plugins.bundle.config` 注册与设置页分区移除、唯一开关、类方法 `this` 绑定、开启/关闭、宿主拒绝/异常/保存中/不可用、表单快照订阅及 `form.state`/`form.mutate` 兼容；原有 `identity.test.mjs` 4 项、`history-clear` 10 项、`history-ui` 8 项、`history-autoopen` 9 项、`history-coverage` 15 项、`history-client` 7 项、`host-plugin` 4 项等保持通过），`phone-actions` 自定义断言 33 passed / 0 failed，共 21 个脚本 149 项通过。实测时 `DSH_HOME` 指向临时测试目录，不写真实用户历史。
-- 隔离真实页面交互（DSH 0.4.0-rc.1，临时 `DSH_HOME`、临时 `probe` profile、Edge headless 1440×1000）：13 项 UI 检查全部通过——「插件 → 已安装 → 易控」详情页显示 `v0.8.1`、唯一开关及原说明；初始 `/easy-control-phone/api/config` 为 `false`，点击后 UI 显示「已开启」且宿主配置为 `true`，再次点击显示「已关闭」并恢复 `false`；设置弹窗导航仅有「通用设置/模型/Agent 预设/远程连接」等项，弹窗内无「易控」分区、无该开关；浏览器控制台 0 error/pageerror。
-- 既有兼容加载验证（0.8.0 实测，0.8.1 未逐版本重跑页面交互）：**0.2.2-rc.5、0.3.0-rc.4、0.3.0-rc.5、0.4.0-rc.1** 四个本机已安装版本的 Host 激活、boot 图包含 `easy-control-phone`、`/easy-control-phone/api/config|status|history` 与 `/easy-control-phone/audio-worklet.js` 返回 200、页面注入插件样式（`dpmStyles=true`）且控制台 0 错误均通过；本次并核对四个版本的插件管理器都包含 `plugins.bundle.config` 槽与 `configForms`。
+- 语法与构建：`node --check lib/client.js`、`npm run check`（含 `build:check`）退出码 0；全量 `npm test` 26 个脚本 186 项通过、0 失败。测试使用临时 `DSH_HOME`，覆盖共享历史控制器/分页/组合筛选、运行时根与设备保活、列宽/history 高度偏好、折叠首默认与跨实例同步、主题契约和高分辨率样式回归。
+- 真实 Edge 与真机：开发期间在隔离 DSH profile 与临时 `DSH_HOME` 中分层验收——24 组高分辨率深/浅检查无重叠或裁切，8001 个文本样本对比度审计深/浅最低 4.97:1、4.93:1；后续在真实页面复验 1920 深/浅主题、历史从默认折叠到展开/刷新恢复/跨入口同步、拖拽与键盘调整/重置、超宽三列列宽回收，以及空、少量、大量历史。真实 Android 用于入口切换控制保持、静音、断开释放和窗口放大；未在实体 4K 显示器、iOS 真机或所有旧 DSH 版本逐项重跑，最终发布版从 GitHub 重装后的独立加载结果见本次 Release 说明。
+
+**历史记录（0.8.1 实测，非 0.9.0 逐项复测）**：
+
+- 0.8.1 发布时 `npm test` 为 21 个脚本 149 项（含 `phone-actions` 33 项）；DSH 0.4.0-rc.1 隔离页面 13 项检查覆盖详情页唯一配置开关、写回及设置页分区移除。此前 0.8.0 实测的 DSH 0.2.2-rc.5、0.3.0-rc.4、0.3.0-rc.5、0.4.0-rc.1 Host/路由/样式注入与兼容结论仍保留为历史记录。
 
 **兼容修复与边界**：
 

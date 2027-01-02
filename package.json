@@ -1,6 +1,6 @@
 {
   "name": "easy-control-phone",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "易控（Easy-Control-Phone）：DSH 多设备手机投屏、控制与操作插件，支持 Android / iPhone 投屏、手机操作 skill、操作时自动打开侧栏并投屏、操作历史，以及可调整并持久化的投屏窗口。",
   "type": "module",
   "license": "MIT",
